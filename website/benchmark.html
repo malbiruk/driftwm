@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>driftwm: power and memory next to sway, niri, Hyprland and GNOME</title>
+<meta name="description" content="Battery power, CPU time and memory of driftwm, sway, niri, Hyprland and GNOME on one laptop, and how they were measured.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1c" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://driftwm.dev/benchmark.html">
+<link rel="icon" href="favicon.png" type="image/png" sizes="96x96">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="driftwm">
+<meta property="og:url" content="https://driftwm.dev/benchmark.html">
+<meta property="og:title" content="driftwm: power and memory next to sway, niri, Hyprland and GNOME">
+<meta property="og:description" content="Battery power, CPU time and memory of driftwm, sway, niri, Hyprland and GNOME on one laptop, and how they were measured.">
+<meta property="og:image" content="https://driftwm.dev/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The driftwm logo on a pink cloud">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="benchmark.css">
+</head>
+<body>
+<div class="ground"><div id="ground"></div></div>
+
+<header class="topbar">
+  <a class="brand" href="index.html">driftwm</a>
+  <nav class="topnav" aria-label="Main">
+    <a href="https://docs.driftwm.dev/">Docs</a>
+    <a href="https://github.com/malbiruk/driftwm">GitHub</a>
+  </nav>
+</header>
+
+<main class="report">
+<h1>Power and memory</h1>
+<p>On the test laptop, driftwm uses about as much power as sway and niri: with nothing open or a fullscreen video, at most about 0.05&nbsp;W more, which is less than 1&nbsp;%.</p>
+<p>These are our own measurements, made with <a href="https://github.com/malbiruk/driftwm-bench">driftwm-bench</a>.</p>
+
+<section aria-labelledby="power">
+<h2 id="power">Power</h2>
+<p>The watts that the whole laptop takes from its battery, with the screen on. Each number is the middle one of three rounds.</p>
+
+<div class="plot" style="--max: 8">
+  <h3>Nothing open</h3>
+  <ul>
+    <li class="own"><span>driftwm</span><span class="track"><i style="--v: 4.87"></i><b>4.87</b></span></li>
+    <li><span>sway</span><span class="track"><i style="--v: 4.85"></i><b>4.85</b></span></li>
+    <li><span>niri</span><span class="track"><i style="--v: 4.86"></i><b>4.86</b></span></li>
+    <li><span>Hyprland</span><span class="track"><i style="--v: 4.85"></i><b>4.85</b></span></li>
+    <li><span>GNOME</span><span class="track"><i style="--v: 4.87"></i><b>4.87</b></span></li>
+  </ul>
+  <h3>Three terminals</h3>
+  <ul>
+    <li class="own"><span>driftwm</span><span class="track"><i style="--v: 4.90"></i><b>4.90</b></span></li>
+    <li><span>sway</span><span class="track"><i style="--v: 4.90"></i><b>4.90</b></span></li>
+    <li><span>niri</span><span class="track"><i style="--v: 4.89"></i><b>4.89</b></span></li>
+    <li><span>Hyprland</span><span class="track"><i style="--v: 4.88"></i><b>4.88</b></span></li>
+    <li><span>GNOME</span><span class="track"><i style="--v: 4.86"></i><b>4.86</b></span></li>
+  </ul>
+  <h3>Fullscreen video</h3>
+  <ul>
+    <li class="own"><span>driftwm</span><span class="track"><i style="--v: 6.99"></i><b>6.99</b></span></li>
+    <li><span>sway</span><span class="track"><i style="--v: 6.97"></i><b>6.97</b></span></li>
+    <li><span>niri</span><span class="track"><i style="--v: 7.01"></i><b>7.01</b></span></li>
+    <li><span>Hyprland</span><span class="track"><i style="--v: 7.23"></i><b>7.23</b></span></li>
+    <li><span>GNOME</span><span class="track"><i style="--v: 6.97"></i><b>6.97</b></span></li>
+  </ul>
+  <h3>Video in a window</h3>
+  <ul>
+    <li class="own"><span>driftwm</span><span class="track"><i style="--v: 7.68"></i><b>7.68</b></span></li>
+    <li><span>sway</span><span class="track"><i style="--v: 7.51"></i><b>7.51</b></span></li>
+    <li><span>niri</span><span class="track"><i style="--v: 7.63"></i><b>7.63</b></span></li>
+    <li><span>Hyprland</span><span class="track"><i style="--v: 7.74"></i><b>7.74</b></span></li>
+    <li><span>GNOME</span><span class="track"><i style="--v: 7.71"></i><b>7.71</b></span></li>
+  </ul>
+  <h3>Video beside a terminal <small>one round</small></h3>
+  <ul>
+    <li class="own"><span>driftwm</span><span class="track"><i style="--v: 7.71"></i><b>7.71</b></span></li>
+    <li><span>sway</span><span class="track"><i style="--v: 7.70"></i><b>7.70</b></span></li>
+    <li><span>niri</span><span class="track"><i style="--v: 7.71"></i><b>7.71</b></span></li>
+    <li><span>Hyprland</span><span class="track"><i style="--v: 7.84"></i><b>7.84</b></span></li>
+    <li><span>GNOME</span><span class="track"><i style="--v: 7.82"></i><b>7.82</b></span></li>
+  </ul>
+  <p class="axis" aria-hidden="true"><span>0</span><span>2</span><span>4</span><span>6</span><span>8 W</span></p>
+</div>
+</section>
+
+<section aria-labelledby="difference">
+<h2 id="difference">Difference from driftwm</h2>
+<p>Each dot is one round: the watts of a compositor minus those of driftwm. Some dots lie on top of each other.</p>
+
+<div class="plot diff" aria-hidden="true">
+  <p class="sides"><span>takes less</span><b>driftwm</b><span>takes more</span></p>
+  <h3>Nothing open</h3>
+  <ul>
+    <li><span>sway</span><span class="track"><i style="--v: -0.006"></i><i style="--v: -0.004"></i><i style="--v: -0.017"></i></span></li>
+    <li><span>niri</span><span class="track"><i style="--v: -0.001"></i><i style="--v: 0.001"></i><i style="--v: -0.021"></i></span></li>
+    <li><span>Hyprland</span><span class="track"><i style="--v: -0.006"></i><i style="--v: -0.016"></i><i style="--v: -0.015"></i></span></li>
+    <li><span>GNOME</span><span class="track"><i style="--v: 0.010"></i><i style="--v: 0.019"></i><i style="--v: 0.005"></i></span></li>
+  </ul>
+  <h3>Three terminals</h3>
+  <ul>
+    <li><span>sway</span><span class="track"><i style="--v: -0.004"></i><i style="--v: 0.654"></i><i style="--v: -0.011"></i></span></li>
+    <li><span>niri</span><span class="track"><i style="--v: -0.013"></i><i style="--v: -0.003"></i><i style="--v: -0.014"></i></span></li>
+    <li><span>Hyprland</span><span class="track"><i style="--v: -0.016"></i><i style="--v: -0.015"></i><i style="--v: -0.003"></i></span></li>
+    <li><span>GNOME</span><span class="track"><i style="--v: -0.043"></i><i style="--v: -0.022"></i><i style="--v: -0.038"></i></span></li>
+  </ul>
+  <h3>Fullscreen video</h3>
+  <ul>
+    <li><span>sway</span><span class="track"><i style="--v: -0.034"></i><i style="--v: -0.011"></i><i style="--v: -0.010"></i></span></li>
+    <li><span>niri</span><span class="track"><i style="--v: 0.022"></i><i style="--v: -0.015"></i><i style="--v: 0.031"></i></span></li>
+    <li><span>Hyprland</span><span class="track"><i style="--v: 0.242"></i><i style="--v: 0.375"></i><i style="--v: 0.216"></i></span></li>
+    <li><span>GNOME</span><span class="track"><i style="--v: 0.007"></i><i style="--v: -0.030"></i><i style="--v: -0.023"></i></span></li>
+  </ul>
+  <h3>Video in a window</h3>
+  <ul>
+    <li><span>sway</span><span class="track"><i style="--v: -0.169"></i><i style="--v: -0.135"></i><i style="--v: -0.171"></i></span></li>
+    <li><span>niri</span><span class="track"><i style="--v: -0.050"></i><i style="--v: -0.013"></i><i style="--v: -0.045"></i></span></li>
+    <li><span>Hyprland</span><span class="track"><i style="--v: 0.066"></i><i style="--v: -0.036"></i><i style="--v: 0.067"></i></span></li>
+    <li><span>GNOME</span><span class="track"><i style="--v: 0.025"></i><i style="--v: -0.092"></i><i style="--v: 0.100"></i></span></li>
+  </ul>
+  <p class="axis"><span style="--v: -0.2">-0.2</span><span style="--v: 0">0</span><span style="--v: 0.2">+0.2</span><span style="--v: 0.4">+0.4</span><span style="--v: 0.6">+0.6 W</span></p>
+</div>
+
+<p>The dot far to the right is a round where sway took 5.56&nbsp;W. The cause is unknown.</p>
+<p>Two rounds of the same compositor differ a little too, so differences under about 0.05&nbsp;W, or 0.1&nbsp;W with a video, mean nothing. Two are bigger in every round:</p>
+<ul>
+  <li>With a video alone in a window, sway takes 0.16&nbsp;W less on average. It hands the video straight to the screen and draws nothing itself. With a terminal beside the video, in one round, the difference was gone.</li>
+  <li>With a fullscreen video, Hyprland takes 0.28&nbsp;W more on average.</li>
+</ul>
+
+<details>
+<summary>All the numbers</summary>
+<h3>Watts in each round</h3>
+<div class="scroll" role="region" aria-label="Table of the power in each round" tabindex="0">
+<table>
+  <thead><tr><th scope="col">Watts</th><th scope="col">driftwm</th><th scope="col">sway</th><th scope="col">niri</th><th scope="col">Hyprland</th><th scope="col">GNOME</th></tr></thead>
+  <tbody>
+    <tr><th scope="rowgroup" colspan="6">Nothing open</th></tr>
+    <tr><th scope="row">Round 1</th><td>4.86</td><td>4.85</td><td>4.86</td><td>4.85</td><td>4.87</td></tr>
+    <tr><th scope="row">Round 2</th><td>4.87</td><td>4.86</td><td>4.87</td><td>4.85</td><td>4.88</td></tr>
+    <tr><th scope="row">Round 3</th><td>4.87</td><td>4.85</td><td>4.84</td><td>4.85</td><td>4.87</td></tr>
+    <tr><th scope="row">Middle</th><td>4.87</td><td>4.85</td><td>4.86</td><td>4.85</td><td>4.87</td></tr>
+  </tbody>
+  <tbody>
+    <tr><th scope="rowgroup" colspan="6">Three terminals</th></tr>
+    <tr><th scope="row">Round 1</th><td>4.90</td><td>4.90</td><td>4.89</td><td>4.88</td><td>4.86</td></tr>
+    <tr><th scope="row">Round 2</th><td>4.90</td><td>5.56</td><td>4.90</td><td>4.89</td><td>4.88</td></tr>
+    <tr><th scope="row">Round 3</th><td>4.89</td><td>4.88</td><td>4.87</td><td>4.88</td><td>4.85</td></tr>
+    <tr><th scope="row">Middle</th><td>4.90</td><td>4.90</td><td>4.89</td><td>4.88</td><td>4.86</td></tr>
+  </tbody>
+  <tbody>
+    <tr><th scope="rowgroup" colspan="6">Fullscreen video</th></tr>
+    <tr><th scope="row">Round 1</th><td>6.99</td><td>6.95</td><td>7.01</td><td>7.23</td><td>6.99</td></tr>
+    <tr><th scope="row">Round 2</th><td>7.00</td><td>6.99</td><td>6.98</td><td>7.37</td><td>6.97</td></tr>
+    <tr><th scope="row">Round 3</th><td>6.98</td><td>6.97</td><td>7.01</td><td>7.19</td><td>6.96</td></tr>
+    <tr><th scope="row">Middle</th><td>6.99</td><td>6.97</td><td>7.01</td><td>7.23</td><td>6.97</td></tr>
+  </tbody>
+  <tbody>
+    <tr><th scope="rowgroup" colspan="6">Video in a window</th></tr>
+    <tr><th scope="row">Round 1</th><td>7.68</td><td>7.51</td><td>7.63</td><td>7.75</td><td>7.71</td></tr>
+    <tr><th scope="row">Round 2</th><td>7.69</td><td>7.56</td><td>7.68</td><td>7.66</td><td>7.60</td></tr>
+    <tr><th scope="row">Round 3</th><td>7.68</td><td>7.50</td><td>7.63</td><td>7.74</td><td>7.78</td></tr>
+    <tr><th scope="row">Middle</th><td>7.68</td><td>7.51</td><td>7.63</td><td>7.74</td><td>7.71</td></tr>
+  </tbody>
+  <tbody>
+    <tr><th scope="rowgroup" colspan="6">Video beside a terminal</th></tr>
+    <tr><th scope="row">Round 3</th><td>7.71</td><td>7.70</td><td>7.71</td><td>7.84</td><td>7.82</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>Difference from driftwm</h3>
+<div class="scroll" role="region" aria-label="Table of the differences from driftwm" tabindex="0">
+<table>
+  <thead><tr><th scope="col">Watts</th><th scope="col">Round 1</th><th scope="col">Round 2</th><th scope="col">Round 3</th><th scope="col">Average</th><th scope="col">95&nbsp;% interval</th></tr></thead>
+  <tbody>
+    <tr><th scope="rowgroup" colspan="6">Nothing open</th></tr>
+    <tr><th scope="row">sway</th><td>-0.006</td><td>-0.004</td><td>-0.017</td><td>-0.009</td><td>-0.026 to +0.008</td></tr>
+    <tr><th scope="row">niri</th><td>-0.001</td><td>+0.001</td><td>-0.021</td><td>-0.007</td><td>-0.037 to +0.023</td></tr>
+    <tr><th scope="row">Hyprland</th><td>-0.006</td><td>-0.016</td><td>-0.015</td><td>-0.012</td><td>-0.026 to +0.001</td></tr>
+    <tr><th scope="row">GNOME</th><td>+0.010</td><td>+0.019</td><td>+0.005</td><td>+0.011</td><td>-0.006 to +0.029</td></tr>
+  </tbody>
+  <tbody>
+    <tr><th scope="rowgroup" colspan="6">Three terminals</th></tr>
+    <tr><th scope="row">sway</th><td>-0.004</td><td>+0.654</td><td>-0.011</td><td>+0.213</td><td>-0.736 to +1.162</td></tr>
+    <tr><th scope="row">niri</th><td>-0.013</td><td>-0.003</td><td>-0.014</td><td>-0.010</td><td>-0.025 to +0.005</td></tr>
+    <tr><th scope="row">Hyprland</th><td>-0.016</td><td>-0.015</td><td>-0.003</td><td>-0.011</td><td>-0.029 to +0.007</td></tr>
+    <tr><th scope="row">GNOME</th><td>-0.043</td><td>-0.022</td><td>-0.038</td><td>-0.034</td><td>-0.062 to -0.007</td></tr>
+  </tbody>
+  <tbody>
+    <tr><th scope="rowgroup" colspan="6">Fullscreen video</th></tr>
+    <tr><th scope="row">sway</th><td>-0.034</td><td>-0.011</td><td>-0.010</td><td>-0.018</td><td>-0.052 to +0.015</td></tr>
+    <tr><th scope="row">niri</th><td>+0.022</td><td>-0.015</td><td>+0.031</td><td>+0.013</td><td>-0.048 to +0.073</td></tr>
+    <tr><th scope="row">Hyprland</th><td>+0.242</td><td>+0.375</td><td>+0.216</td><td>+0.278</td><td>+0.066 to +0.490</td></tr>
+    <tr><th scope="row">GNOME</th><td>+0.007</td><td>-0.030</td><td>-0.023</td><td>-0.015</td><td>-0.064 to +0.033</td></tr>
+  </tbody>
+  <tbody>
+    <tr><th scope="rowgroup" colspan="6">Video in a window</th></tr>
+    <tr><th scope="row">sway</th><td>-0.169</td><td>-0.135</td><td>-0.171</td><td>-0.158</td><td>-0.209 to -0.108</td></tr>
+    <tr><th scope="row">niri</th><td>-0.050</td><td>-0.013</td><td>-0.045</td><td>-0.036</td><td>-0.086 to +0.014</td></tr>
+    <tr><th scope="row">Hyprland</th><td>+0.066</td><td>-0.036</td><td>+0.067</td><td>+0.032</td><td>-0.115 to +0.179</td></tr>
+    <tr><th scope="row">GNOME</th><td>+0.025</td><td>-0.092</td><td>+0.100</td><td>+0.011</td><td>-0.229 to +0.251</td></tr>
+  </tbody>
+</table>
+</div>
+<p>With many more rounds, the average would probably be in the 95&nbsp;% interval. The 0.05&nbsp;W at the top of this page comes from the intervals of sway and niri.</p>
+</details>
+</section>
+
+<section aria-labelledby="cpu">
+<h2 id="cpu">CPU</h2>
+<p>The CPU time of the compositor, its X11 support and its helper processes, in percent of one core. It is already part of the watts above.</p>
+<div class="scroll" role="region" aria-label="Table of the CPU time" tabindex="0">
+<table>
+  <thead><tr><th scope="col">% of one core</th><th scope="col">driftwm</th><th scope="col">sway</th><th scope="col">niri</th><th scope="col">Hyprland</th><th scope="col">GNOME</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Nothing open</th><td>0.02</td><td>0.00</td><td>0.07</td><td>0.02</td><td>0.30</td></tr>
+    <tr><th scope="row">Three terminals</th><td>0.03</td><td>0.00</td><td>0.08</td><td>0.03</td><td>0.26</td></tr>
+    <tr><th scope="row">Fullscreen video</th><td>4.1</td><td>3.2</td><td>4.7</td><td>5.9</td><td>11.6</td></tr>
+    <tr><th scope="row">Video in a window</th><td>6.5</td><td>3.2</td><td>6.3</td><td>6.4</td><td>13.7</td></tr>
+    <tr><th scope="row">Video beside a terminal <small>one round</small></th><td>6.8</td><td>4.6</td><td>6.8</td><td>6.6</td><td>14.3</td></tr>
+  </tbody>
+</table>
+</div>
+</section>
+
+<section aria-labelledby="memory">
+<h2 id="memory">Memory</h2>
+<p>In MiB, with nothing open. Each number is the middle one of three rounds. driftwm with X11 off was measured once.</p>
+
+<div class="plot memory" style="--max: 300">
+  <p class="legend">
+    <span><b class="own"><i></i></b><i></i>the compositor itself</span>
+    <span><b class="own"><i class="x11"></i></b><i class="x11"></i>X11 support</span>
+    <span><b class="own"><i class="helpers"></i></b><i class="helpers"></i>helper processes</span>
+  </p>
+  <ul>
+    <li class="own"><span>driftwm</span><span class="track"><i style="--v: 55.2"></i><i class="x11" style="--v: 45.4"></i><i class="helpers" style="--v: 1.0"></i><b>101.6</b></span></li>
+    <li class="own"><span>driftwm, X11 off</span><span class="track"><i style="--v: 61.7"></i><i class="helpers" style="--v: 1.0"></i><b>62.7</b></span></li>
+    <li><span>sway</span><span class="track"><i style="--v: 50.6"></i><i class="helpers" style="--v: 2.1"></i><b>52.7</b></span></li>
+    <li><span>niri</span><span class="track"><i style="--v: 72.5"></i><i class="helpers" style="--v: 1.1"></i><b>73.6</b></span></li>
+    <li><span>Hyprland</span><span class="track"><i style="--v: 121.0"></i><i class="x11" style="--v: 41.8"></i><i class="helpers" style="--v: 4.7"></i><b>167.5</b></span></li>
+    <li><span>GNOME</span><span class="track"><i style="--v: 149.3"></i><i class="helpers" style="--v: 121.5"></i><b>271.0</b></span></li>
+  </ul>
+  <p class="axis" aria-hidden="true"><span>0</span><span>100</span><span>200</span><span>300 MiB</span></p>
+</div>
+
+<p>The rows are not quite equal:</p>
+<ul>
+  <li>driftwm and Hyprland start their X11 support at once, the others only with the first X11 app.</li>
+  <li>GNOME's number has its panel, overview and notifications in it, but not its settings services. A full GNOME session takes more.</li>
+  <li>driftwm shares some memory with its X11 support. With X11 off, all of it counts for driftwm, so compare the totals.</li>
+</ul>
+<p>To turn X11 off, set <code>enabled = false</code> under <code>[xwayland]</code> in the config. <a href="https://docs.driftwm.dev/x11.html#enabled">X11 apps</a> then do not run.</p>
+
+<details>
+<summary>All the numbers</summary>
+<div class="scroll" role="region" aria-label="Table of the memory" tabindex="0">
+<table>
+  <thead><tr><th scope="col">MiB</th><th scope="col">Compositor</th><th scope="col">X11 support</th><th scope="col">Helpers</th><th scope="col">Total</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">driftwm</th><td>55.2</td><td>45.4</td><td>1.0</td><td>101.6</td></tr>
+    <tr><th scope="row">driftwm, X11 off</th><td>61.7</td><td>none</td><td>1.0</td><td>62.7</td></tr>
+    <tr><th scope="row">sway</th><td>50.6</td><td>none</td><td>2.1</td><td>52.7</td></tr>
+    <tr><th scope="row">niri</th><td>72.5</td><td>none</td><td>1.1</td><td>73.6</td></tr>
+    <tr><th scope="row">Hyprland</th><td>121.0</td><td>41.8</td><td>4.7</td><td>167.5</td></tr>
+    <tr><th scope="row">GNOME</th><td>149.3</td><td>none</td><td>121.5</td><td>271.0</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Each number is the middle one by itself, so the parts of GNOME do not add up exactly.</p>
+</details>
+</section>
+
+<section aria-labelledby="how">
+<h2 id="how">How it was measured</h2>
+<ul>
+  <li>A laptop with an AMD Ryzen 5 4600H and its built-in graphics, 1920x1080 at 60&nbsp;Hz.</li>
+  <li>Fedora 45, Linux 7.3.8, Mesa 26.2.8, in December 2026.</li>
+  <li>driftwm 0.24.0, sway 1.12, niri 26.04, Hyprland 0.57.2, GNOME Shell 51.1.</li>
+  <li>The laptop ran on battery, with the power-saver profile and half brightness. The watts are from the battery's own gauge.</li>
+  <li>The background was black for all. driftwm kept its dot grid, white on black. Its default background is light.</li>
+  <li>No bars or panels, except GNOME's own. Wi-Fi, Bluetooth, background services and the automatic dimming of the screen were off.</li>
+  <li>Each round had the compositors in random order. Each scene was measured for two and a half minutes.</li>
+  <li>The terminals were idle. The video had 30 pictures a second, no sound, and was decoded by the graphics card. In a window it was 1280x720.</li>
+  <li>GNOME places windows itself, so its terminal lay on top of the video, not beside it.</li>
+</ul>
+<p>The <a href="https://github.com/malbiruk/driftwm-bench">README of driftwm-bench</a> has the rest.</p>
+</section>
+
+<section aria-labelledby="not">
+<h2 id="not">What this does not show</h2>
+<p>Panning and zooming, many windows, input delay, games, other graphics cards, and hours of battery life.</p>
+</section>
+</main>
+</body>
+</html>

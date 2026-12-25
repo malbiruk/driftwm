@@ -2,6 +2,8 @@
 
 <!-- description: Use an image with billions of pixels as the background of the canvas. -->
 
+https://github.com/user-attachments/assets/fb1cd5a1-242c-45d7-b302-952a15aaa24d
+
 The background can be much larger than the screen: a map of the world or a photo with billions
 of pixels, to pan over and to zoom out of.
 

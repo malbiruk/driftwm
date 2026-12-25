@@ -1,6 +1,6 @@
 # Install
 
-<!-- description: Install driftwm on Arch Linux, NixOS, Fedora, Ubuntu or Debian, or build it from source. -->
+<!-- description: Install driftwm on Arch Linux, NixOS, Fedora, openSUSE, Ubuntu or Debian, or build it from source. -->
 
 driftwm draws the windows and takes the input. The terminal, the app launcher, the lock
 screen and the panel are separate programs. So there are two steps: install driftwm, then the
@@ -11,8 +11,9 @@ screen and the panel are separate programs. So there are two steps: install drif
 | Arch Linux       | [one command, from the AUR](#arch-linux)         |
 | NixOS            | [a module, from the flake](nixos.md)               |
 | Fedora           | [from the Terra repository](#fedora)             |
+| openSUSE         | [from the driftwm repository](#opensuse)         |
 | Ubuntu           | [from the PPA](#ubuntu)                          |
-| Debian           | [build a package](#debian)                       |
+| Debian           | [from the driftwm repository](#debian)           |
 | Any other distro | [build from source](#other-distros)              |
 
 ## Arch Linux
@@ -64,9 +65,30 @@ sudo dnf install git make gcc cargo libseat-devel libdisplay-info-devel libinput
 
 Fedora's Rust is new enough.
 
+## openSUSE
+
+For Tumbleweed and Leap 16.1, on a 64-bit Intel, AMD or ARM processor. Add the repository once,
+then install driftwm:
+
+```bash
+sudo zypper addrepo --refresh https://download.opensuse.org/repositories/home:/malbiruk:/driftwm/openSUSE_Tumbleweed/home:malbiruk:driftwm.repo
+sudo zypper install driftwm
+```
+
+On Leap, write `16.1` in place of `openSUSE_Tumbleweed`.
+
+zypper asks whether to trust the key of the repository. The answer `a` trusts it for good.
+
+This also installs the [programs for the default keys](#programs-for-the-default-keys) and
+`xwayland-satellite` for X11 apps. For driftwm alone, add `--no-recommends`. New releases come
+with the other system updates.
+
+On Leap, use the package and not a build from source: a bug in Leap's GTK makes GTK 4 apps crash
+on start in driftwm, and the package works around it.
+
 ## Ubuntu
 
-For Ubuntu 24.04, 26.04 and 26.10 on a 64-bit Intel or AMD processor:
+For Ubuntu 24.04, 26.04 and 26.10 on a 64-bit Intel, AMD or ARM processor:
 
 ```bash
 sudo add-apt-repository ppa:driftwm/driftwm
@@ -74,16 +96,34 @@ sudo apt install driftwm
 ```
 
 This also installs the [programs for the default keys](#programs-for-the-default-keys) and
-`xwayland-satellite` for X11 apps. New releases come with the other system updates.
+`xwayland-satellite` for X11 apps. For driftwm alone, add `--no-install-recommends`. New releases
+come with the other system updates.
 
 On another processor, or for the latest commit, [build from source](#building-on-debian-and-ubuntu).
 
 ## Debian
 
-The Ubuntu packages don't work on Debian. For Debian 13 and testing,
-[driftwm-packaging](https://github.com/malbiruk/driftwm-packaging#build-the-packages-on-debian)
-has the commands that build a package of driftwm and one of `xwayland-satellite`. Installing
-them also installs the [programs for the default keys](#programs-for-the-default-keys).
+For Debian 13, testing and unstable, on a 64-bit Intel, AMD or ARM processor. Add the repository
+once, then install driftwm:
+
+```bash
+sudo wget -O /etc/apt/keyrings/driftwm.asc https://download.opensuse.org/repositories/home:/malbiruk:/driftwm/Debian_13/Release.key
+sudo tee /etc/apt/sources.list.d/driftwm.sources << EOF
+Types: deb
+URIs: https://download.opensuse.org/repositories/home:/malbiruk:/driftwm/Debian_13/
+Suites: ./
+Signed-By: /etc/apt/keyrings/driftwm.asc
+EOF
+sudo apt update
+sudo apt install driftwm
+```
+
+On Debian testing, write `Debian_Testing` in place of `Debian_13`, and on unstable
+`Debian_Unstable`.
+
+This also installs the [programs for the default keys](#programs-for-the-default-keys) and
+`xwayland-satellite` for X11 apps. For driftwm alone, add `--no-install-recommends`. New releases
+come with the other system updates.
 
 On Debian 13, use the package and not a build from source: a bug in Debian 13's GTK makes GTK 4
 apps crash on start in driftwm, and the package works around it.

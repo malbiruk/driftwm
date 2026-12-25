@@ -35,8 +35,6 @@ tiled TIFF it works, see [Huge wallpapers](gigapixel-wallpapers.md).
 
 ## A shader
 
-https://github.com/user-attachments/assets/fb1cd5a1-242c-45d7-b302-952a15aaa24d
-
 A small program draws the background, still or animated. driftwm comes with ten besides
 the dot grid:
 

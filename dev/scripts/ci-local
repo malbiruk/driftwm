@@ -5,10 +5,11 @@
 #     dev/scripts/ci-local clippy       # one stage: fmt | lock | clippy | test | soak
 #     CI_LOW_MEM=1 dev/scripts/ci-local # same checks, one link at a time
 #
-# By default this runs CI's own invocations verbatim, so a green run here means
-# a green run there — the one addition is a `timeout` around the test stages,
-# matching the budgets the workflow sets on the same steps. The workflow file
-# stays the source of truth; if the two ever disagree, the workflow wins.
+# By default this runs CI's own invocations verbatim, so with the same Rust a
+# green run here means a green run there — the one addition is a `timeout`
+# around the test stages, matching the budgets the workflow sets on the same
+# steps. The workflow file stays the source of truth; if the two ever disagree,
+# the workflow wins.
 #
 # Two flags here that a habitual `cargo test` / `cargo clippy` leaves off, and
 # that account for most local-vs-CI surprises:
@@ -41,6 +42,17 @@ run() {
 	echo
 	echo "=== $* ==="
 	"$@"
+}
+
+# CI takes the newest stable Rust, whose clippy and rustfmt can reject what an
+# older one accepts. Silent without rustup or a network.
+rust_note() {
+	local installed newest
+	installed=$(rustc --version | cut -d' ' -f2)
+	newest=$(timeout 20 rustup check 2>/dev/null | sed -nE '/^stable/s/.*(-> |up to date ?: )([0-9.]+).*/\2/p') || true
+	if [[ -n $newest && $newest != "$installed" ]]; then
+		echo "ci-local: this is Rust $installed, but CI uses $newest. To update: rustup update stable"
+	fi
 }
 
 # A deadlocked test hangs instead of failing, and a hung run here has frozen a
@@ -96,6 +108,9 @@ stage_soak() {
 	fi
 }
 
+NOTE=$(rust_note)
+if [[ -n $NOTE ]]; then echo "$NOTE"; fi
+
 case "$STAGE" in
 fmt | lock | clippy | test | soak) "stage_$STAGE" ;;
 all)
@@ -113,3 +128,4 @@ esac
 
 echo
 echo "ci-local: all requested stages passed"
+if [[ -n $NOTE ]]; then echo "$NOTE"; fi
