@@ -357,7 +357,7 @@ printf 'focus_placement = "left"\n' | fresh; win a; $R msg move 0 0; keys leftme
 ```
 
 - **Proof:** x 598, which puts the left edge 12 pixels from the screen's.
-- **Checked by:** `focus_placement.rs`, `outer_gap.rs`.
+- **Checked by:** `focus_placement.rs`, `outer_gap.rs`, `self_resized.rs`.
 
 ### Work on whole windows when zoomed out
 

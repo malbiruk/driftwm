@@ -417,10 +417,9 @@ impl DriftWm {
         driftwm::config::effective_border_width(applied.as_ref(), mode, &self.config.decorations)
     }
 
-    /// Visual center accounting for SSD title bar above content. Sized from
-    /// [`configured_window_size`], so a center taken right after a fullscreen
-    /// exit describes the restored window rather than the viewport the client is
-    /// still reporting.
+    /// Visual center at [`configured_window_size`], the size a fit writes its
+    /// position and shift for, and so the one its unfit measures from, whatever
+    /// the client took meanwhile. [`Self::nav_center`] is the window's own.
     pub fn window_visual_center(&self, window: &Window) -> Option<Point<f64, Logical>> {
         let loc = self.stage.position_of(window)?;
         let size = configured_window_size(window);

@@ -148,6 +148,7 @@ mod rounding_pins;
 mod screenshot_write;
 mod scroll_factor;
 mod scroll_liftoff;
+mod self_resized;
 mod send_to_output;
 mod session_lock;
 mod session_restore;

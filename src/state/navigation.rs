@@ -17,7 +17,7 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge,
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
-    utils::{IsAlive, Logical, Point, Rectangle},
+    utils::{IsAlive, Logical, Point, Rectangle, Size},
     wayland::seat::WaylandFocus,
 };
 
@@ -281,19 +281,14 @@ impl DriftWm {
         self.set_camera_anchor(&output, anchor, anchor_screen, zoom);
     }
 
-    /// The frame a minimal reveal brings into view: sized as configured, not
-    /// as committed, the way the park measures it, so a window riding an
-    /// unacked configure lands where it is about to be.
+    /// The frame a minimal reveal brings into view, at the size a park measures
+    /// too.
     fn reveal_frame(&self, element: &StageWindow) -> Option<SnapRect> {
         let loc = self.stage.position_of(element)?;
         let chrome = self.element_chrome(element);
-        let size = match element {
-            StageWindow::Client(w) => super::configured_window_size(w),
-            StageWindow::Suspended(s) => s.size.get(),
-        };
         Some(super::fit::snap_rect_at(
             loc,
-            size,
+            self.size_to_show(element),
             chrome.bar,
             chrome.border,
         ))
@@ -397,19 +392,21 @@ impl DriftWm {
         // An element off the stage has no canvas point to aim at, and the origin
         // is not a stand-in for one — the adopt's compound remove + replace
         // leaves a window there for the length of two statements.
-        let window_loc = self.stage.position_of(window)?;
-        // Configured, not committed: the align point is size-derived, so a
-        // navigation riding an unacked configure would otherwise land
-        // mis-aligned by half the size delta.
-        let window_size = super::configured_window_size(window);
-        let window_center = self.window_visual_center(window).unwrap_or_else(|| {
-            Point::from((
-                window_loc.x() + window_size.w as f64 / 2.0,
-                window_loc.y() + window_size.h as f64 / 2.0,
-            ))
-        });
-        let align = self.align_point_on(output, self.element_chrome(window), window_size, zoom);
-        Some((window_center, align))
+        let loc = self.stage.position_of(window)?;
+        let size = self.size_to_show(&StageWindow::Client(window.clone()));
+        let center = super::visual_frame_center(loc, size, self.window_ssd_bar(window) as f64);
+        let align = self.align_point_on(output, self.element_chrome(window), size, zoom);
+        Some((center, align))
+    }
+
+    /// The size a view that goes to `element` shows: [`Self::placed_size`], but
+    /// the whole rect of a fit. A terminal can leave a part of a cell of it
+    /// empty, and would take the view off the rect.
+    fn size_to_show(&self, element: &StageWindow) -> Size<i32, Logical> {
+        match element.client() {
+            Some(window) if self.stage.is_fit(window) => super::configured_window_size(window),
+            _ => self.placed_size(element),
+        }
     }
 
     /// The zoom a navigation animates to on `output`: 1.0 when `reset_zoom`
@@ -1024,14 +1021,12 @@ impl DriftWm {
     }
 
     /// Representative point for the directional / nearest navigation searches:
-    /// the visual-frame center (content plus the SSD bar strip above it). Works
-    /// for a live window or a stand-in; equals `window_visual_center` for a
-    /// client (both share `visual_frame_center`).
+    /// the visual-frame center (content plus the SSD bar strip above it) of a
+    /// live window or a stand-in, at its [`Self::placed_size`].
     pub fn nav_center(&self, w: &super::StageWindow) -> Point<f64, Logical> {
         let loc = self.stage.position_of(w).unwrap_or_default();
-        let size = w.geometry().size;
         let bar = self.window_ssd_bar(w) as f64;
-        super::visual_frame_center(loc, size, bar)
+        super::visual_frame_center(loc, self.placed_size(w), bar)
     }
 
     /// Point of `w` nearest `origin`, on the bare content rect (client geometry,
@@ -1065,13 +1060,10 @@ impl DriftWm {
             })
             .min_by(|a, b| {
                 let dist = |w: &Window| {
-                    self.window_visual_center(w)
-                        .map(|c| {
-                            let dx = c.x - from_center.x;
-                            let dy = c.y - from_center.y;
-                            dx * dx + dy * dy
-                        })
-                        .unwrap_or(f64::INFINITY)
+                    let c = self.nav_center(&StageWindow::Client(w.clone()));
+                    let dx = c.x - from_center.x;
+                    let dy = c.y - from_center.y;
+                    dx * dx + dy * dy
                 };
                 dist(a)
                     .partial_cmp(&dist(b))

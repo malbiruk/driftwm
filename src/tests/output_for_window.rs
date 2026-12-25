@@ -641,6 +641,36 @@ fn a_window_is_judged_at_the_size_it_has_or_is_about_to_take() {
     }
 }
 
+/// Both views show a part of the game, the pointer's the larger one.
+#[test]
+fn asking_again_for_a_window_that_resized_itself_moves_no_other_view() {
+    let (mut f, first, second) = two_overlapping_outputs();
+    let id = f.add_client();
+    let loc = (700, 50);
+    let (game, surface) = focused_window_at(&mut f, id, "game", loc, (400, 300));
+    let to = Some((300, 200));
+    dispatch(Request::Resize { window: None, to }, f.state()).unwrap();
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    client_resizes_itself(&mut f, id, &surface, (1270, 600));
+    f.state()
+        .map_window(StageWindow::Client(game.clone()), loc, true);
+    let id = f.add_client();
+    let (editor, _) = focused_window_at(&mut f, id, "editor", (0, 0), (400, 300));
+    look_at(&first, (0.0, 0.0), 1.0);
+    look_at(&second, (626.0, 0.0), 1.0);
+    pointer_on(&mut f, &first);
+    let element = StageWindow::Client(game.clone());
+
+    let moved = views_moved_by(&mut f, &game, |f| msg_focus(f, &element));
+    assert_eq!(moved, [FIRST]);
+
+    f.state()
+        .raise_and_focus(&editor, SERIAL_COUNTER.next_serial());
+    let moved = views_moved_by(&mut f, &game, |f| msg_focus(f, &element));
+    assert!(moved.is_empty(), "the second request moved {moved:?}");
+}
+
 /// Fitted to the first display: its border hangs past the screen there, and
 /// the second display is too small for it but has its middle in view.
 #[test]

@@ -468,14 +468,7 @@ impl XdgShellHandler for DriftWm {
                             Some(m)
                         }
                         (Some(out), _) => {
-                            let from = self.window_visual_center(window).unwrap_or_else(|| {
-                                let loc = self.stage.position_of(window).unwrap_or_default();
-                                let size = window.geometry().size;
-                                Point::from((
-                                    loc.x() + size.w as f64 / 2.0,
-                                    loc.y() + size.h as f64 / 2.0,
-                                ))
-                            });
+                            let from = self.nav_center(&StageWindow::Client(window.clone()));
                             self.nearest_visible_window_on(from, out, Some(window))
                         }
                         (None, _) => None,
