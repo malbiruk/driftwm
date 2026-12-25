@@ -94,8 +94,9 @@ html:not(.js) {
     margin-block-start: 0;
 }
 #mdbook-menu-bar {
+    /* book.js sets `top` on every scroll and would move the bar off the screen. */
     position: fixed !important;
-    inset: 0 0 auto 0;
+    inset: 0 0 auto 0 !important;
     height: var(--menu-bar-height);
     margin: 0;
     padding: 0 16px;
