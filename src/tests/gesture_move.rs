@@ -61,7 +61,11 @@ fn slot() -> TouchSlot {
 
 /// Install the touch move grab the 3-finger drag handoff would, for a finger at
 /// canvas-space `at`. `false` when nothing draggable is there (keep panning).
-fn start_touch_gesture_move(f: &mut Fixture, at: Point<f64, Logical>, output: Output) -> bool {
+pub(super) fn start_touch_gesture_move(
+    f: &mut Fixture,
+    at: Point<f64, Logical>,
+    output: Output,
+) -> bool {
     let start = TouchGrabStartData {
         focus: None,
         slot: slot(),

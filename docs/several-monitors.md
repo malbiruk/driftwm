@@ -13,7 +13,8 @@ Two monitors can look at different places, or at the same one.
   A fullscreen or pinned window stays fullscreen or pinned there. One pinned to an edge or a corner
   has the same gap to it as before.
 - The other keys move the view of the monitor that has the pointer. `Alt+Tab` moves no view if
-  another monitor shows the whole window, and neither does the focus that moves on after a
+  another monitor shows the whole window at 50% zoom or more, the limit
+  [`interact_min`](canvas.md#interact_min), and neither does the focus that moves on after a
   window closes.
 
 A window on the canvas shows on every monitor that looks at its place. Fullscreen and pinned

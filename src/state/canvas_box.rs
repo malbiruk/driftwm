@@ -193,7 +193,7 @@ impl DriftWm {
     /// size asked for; then what it committed, which a terminal rounds down to
     /// whole cells. Pending configures cannot tell: smithay drops one at the
     /// ack, and a toolkit acks on receipt and draws on its next frame.
-    fn placed_size(&self, element: &StageWindow) -> Size<i32, Logical> {
+    pub(super) fn placed_size(&self, element: &StageWindow) -> Size<i32, Logical> {
         let Some((window, toplevel)) = element.client().and_then(|w| Some((w, w.toplevel()?)))
         else {
             return element.size();

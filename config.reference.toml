@@ -31,10 +31,11 @@
 # # `center-window`, `focus-center` and `center-nearest` always put the window there. The
 # # first two return a filled window to the view it was filled in. `Alt+Tab`, an app that
 # # asks for the focus, `msg focus` and the focus that moves on after a close do it
-# # only when no monitor shows the whole window. `focus-nearest` does it when the window
-# # isn't fully on the screen, but for a window that belongs to the focused window's
-# # cluster, or overlaps it, the view moves just far enough to show it. An `[[outputs]]`
-# # entry can set another place for one monitor.
+# # only when no monitor shows the whole window, or only in a view zoomed out below
+# # `[zoom] interact_min`. `focus-nearest` does it when the window isn't fully on the
+# # screen, but for a window that belongs to the focused window's cluster, or overlaps
+# # it, the view moves just far enough to show it. An `[[outputs]]` entry can set another
+# # place for one monitor.
 # focus_placement = "center"
 
 # # Where a new window opens if no window rule gives it a place:

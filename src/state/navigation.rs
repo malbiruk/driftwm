@@ -708,9 +708,9 @@ impl DriftWm {
         {
             self.exit_fullscreen_on(&output);
         }
-        // A view that moves under a grab carries along what is dragged.
-        let grabbed = self.seat.get_pointer().is_some_and(|p| p.is_grabbed());
-        if self.lands_whole_on(&frame, &output) && (grabbed || !self.zoomed_out_on(&output)) {
+        // A view that moves carries along what is dragged.
+        let dragging = self.move_or_resize_grab_is_live();
+        if self.lands_whole_on(&frame, &output) && (dragging || !self.zoomed_out_on(&output)) {
             let serial = smithay::utils::SERIAL_COUNTER.next_serial();
             self.raise_and_focus(window, serial);
             // As in `navigate_to_window_on`.
@@ -769,7 +769,8 @@ impl DriftWm {
     }
 
     /// Whether the view of an output other than the active one lands with
-    /// `window` whole in it. The focus that goes there needs no view to move.
+    /// `window` whole in it, and not tiny. The focus that goes there needs no
+    /// view to move.
     pub(crate) fn whole_on_another_output(&self, window: &Window) -> bool {
         let active = self.active_output();
         self.is_canvas_window(window)
@@ -777,6 +778,7 @@ impl DriftWm {
                 self.space.outputs().any(|o| {
                     Some(o) != active.as_ref()
                         && !self.is_output_fullscreen(o)
+                        && !self.pick_mode_at(self.landing_view_on(o).1)
                         && self.lands_whole_on(&frame, o)
                 })
             })
@@ -785,8 +787,10 @@ impl DriftWm {
     /// `window`'s frame without its border, which hangs past the usable area
     /// when the window is maximized.
     fn frame_inside_border(&self, window: &Window) -> Option<SnapRect> {
-        let frame = self.reveal_frame(&StageWindow::Client(window.clone()))?;
-        Some(frame.inset(f64::from(self.element_chrome(window).border)))
+        let loc = self.stage.position_of(window)?;
+        let size = self.placed_size(&StageWindow::Client(window.clone()));
+        let bar = self.element_chrome(window).bar;
+        Some(super::fit::snap_rect_at(loc, size, bar, 0))
     }
 
     /// True when `window` already holds keyboard focus and is at least partly on

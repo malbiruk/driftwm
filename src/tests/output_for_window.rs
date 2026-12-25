@@ -19,7 +19,9 @@ use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, WindowSelector};
 use crate::state::{StageWindow, output_state};
 
-use super::input_backend::{FakeDevice, pointer_to_screen, press};
+use super::gesture_move::start_touch_gesture_move;
+use super::input_backend::{FakeDevice, pointer_to_screen, press, screen_of};
+use super::resize_ipc::client_resizes_itself;
 use super::{
     Fixture, adopt_last_configure, canvas_loc, config, last_configured, map_window, server_surface,
     settle, tick_until_settled, window_by_app_id, window_position,
@@ -573,17 +575,70 @@ fn a_game_ends_only_for_a_window_out_of_reach_of_the_other_view() {
     }
 }
 
+/// The pointer's view is the one near the place that the pinned window has on
+/// the canvas.
 #[test]
-fn a_pinned_window_moves_no_view() {
-    let (mut f, first, second, window) = asked_for_later((1700, 200), (600, 300));
+fn a_pinned_window_moves_no_view_and_ends_the_video_over_it() {
+    let (mut f, first, second, window) = asked_for_later((3300, 200), (600, 300));
     f.state()
         .raise_and_focus(&window, SERIAL_COUNTER.next_serial());
+    pointer_on(&mut f, &second);
     f.state().execute_action(&Action::TogglePinToScreen);
     assert!(f.state().stage.is_pinned(&window), "precondition");
-    look_at(&first, (0.0, 0.0), 1.0);
-    pointer_on(&mut f, &second);
-
+    look_at(&first, (3000.0, 0.0), 1.0);
+    pointer_on(&mut f, &first);
     assert!(views_moved(&mut f, &window).is_empty());
+
+    fullscreen_on(&mut f, &second, "video");
+    look_at(&first, (3000.0, 0.0), 1.0);
+    let landing = f.state().landing_view_on(&first);
+    f.state().activate_window_output_local(&window);
+    assert_eq!(f.state().focused_window(), Some(window));
+    assert_eq!(f.state().fullscreen_window_on(&second), None);
+    assert_eq!(f.state().landing_view_on(&first), landing);
+}
+
+/// A game takes another resolution without being asked, and a window asked for
+/// another size takes it later.
+#[test]
+fn a_window_is_judged_at_the_size_it_has_or_is_about_to_take() {
+    let loc = (3700, 300);
+    let grown = ((400, 300), Some((900, 600)), vec![SECOND], vec![FIRST]);
+    let shrunk = ((900, 600), Some((400, 300)), vec![], vec![]);
+    let still_growing = ((900, 600), None, vec![SECOND], vec![FIRST]);
+    for (asked, own, by_msg_focus, by_alt_tab) in [grown, shrunk, still_growing] {
+        let start = || {
+            let (mut f, first, second) = two_overlapping_outputs();
+            let id = f.add_client();
+            let (game, surface) = focused_window_at(&mut f, id, "game", loc, (300, 200));
+            let to = Some(asked);
+            dispatch(Request::Resize { window: None, to }, f.state()).unwrap();
+            f.double_roundtrip(id);
+            if let Some(own) = own {
+                adopt_last_configure(&mut f, id, &surface);
+                client_resizes_itself(&mut f, id, &surface, own);
+            }
+            f.state()
+                .map_window(StageWindow::Client(game.clone()), loc, true);
+            let id = f.add_client();
+            focused_window_at(&mut f, id, "editor", (0, 0), (400, 300));
+            look_at(&first, (0.0, 0.0), 1.0);
+            look_at(&second, (3000.0, 0.0), 1.0);
+            pointer_on(&mut f, &first);
+            (f, game)
+        };
+
+        let (mut f, game) = start();
+        let moved = views_moved(&mut f, &game);
+        assert_eq!(moved, by_msg_focus, "asked {asked:?}, own {own:?}");
+
+        let (mut f, game) = start();
+        let moved = views_moved_by(&mut f, &game, |f| {
+            f.state()
+                .execute_action(&Action::CycleWindows { backward: false });
+        });
+        assert_eq!(moved, by_alt_tab, "Alt+Tab, asked {asked:?}, own {own:?}");
+    }
 }
 
 /// Fitted to the first display: its border hangs past the screen there, and
@@ -623,19 +678,52 @@ fn a_view_zoomed_far_out_goes_to_the_window_if_no_other_shows_a_part_of_it() {
     }
 }
 
+/// What goes on in another window while one is asked for.
+enum Meanwhile {
+    Nothing,
+    MouseDrag,
+    TouchDrag,
+    OpenMenu,
+}
+
 /// One display that shows the window whole at `zoom`: whether the view goes to
 /// it.
-fn goes_from_zoom(zoom_config: &str, zoom: f64, dragging: bool) -> bool {
+fn goes_from_zoom(zoom_config: &str, zoom: f64, meanwhile: Meanwhile) -> bool {
     let mut f = Fixture::with_config(config(&format!("[zoom]\n{zoom_config}\n")));
     let output = f.add_output(1, (1920, 1080));
     let id = f.add_client();
     let (window, _surface) = focused_window_at(&mut f, id, "a", (300, 200), (400, 300));
+    let id = f.add_client();
+    let (_other, other) = focused_window_at(&mut f, id, "b", (1200, 600), (400, 300));
     look_at(&output, (-500.0, -500.0), zoom);
-    if dragging {
-        let mouse = FakeDevice::mouse();
-        pointer_to_screen(&mut f, &mouse, Point::from((1800.0, 1000.0)));
-        press(&mut f, &mouse, BTN_LEFT);
+    let on_other = Point::from((1400.0, 750.0));
+    match meanwhile {
+        Meanwhile::Nothing => {}
+        Meanwhile::MouseDrag => {
+            let mouse = FakeDevice::mouse();
+            let at = screen_of(&mut f, on_other);
+            pointer_to_screen(&mut f, &mouse, at);
+            press(&mut f, &mouse, BTN_LEFT);
+            pointer_to_screen(&mut f, &mouse, at + Point::from((60.0, 0.0)));
+        }
+        Meanwhile::TouchDrag => {
+            assert!(start_touch_gesture_move(&mut f, on_other, output.clone()));
+        }
+        Meanwhile::OpenMenu => {
+            let popup = f.client(id).create_popup(&other);
+            let menu = popup.surface.clone();
+            popup.commit();
+            f.roundtrip(id);
+            let popup = f.client(id).popup(&menu);
+            popup.grab(1);
+            popup.attach_new_buffer();
+            popup.ack_last_and_commit();
+            f.double_roundtrip(id);
+            assert!(f.state().popup_grab.is_some(), "precondition");
+        }
     }
+    let dragging = matches!(meanwhile, Meanwhile::MouseDrag | Meanwhile::TouchDrag);
+    assert_eq!(f.state().move_or_resize_grab_is_live(), dragging);
     let moved = views_moved(&mut f, &window);
     if !moved.is_empty() {
         assert_eq!(f.state().landing_view_on(&output).1, 1.0);
@@ -645,14 +733,19 @@ fn goes_from_zoom(zoom_config: &str, zoom: f64, dragging: bool) -> bool {
 
 #[test]
 fn a_view_below_interact_min_does_not_count_as_showing_the_window() {
-    assert!(goes_from_zoom("", 0.49, false));
-    assert!(!goes_from_zoom("", 0.5, false), "clicks reach the app");
-    assert!(!goes_from_zoom("interact_min = 0.0", 0.1, false));
-    assert!(!goes_from_zoom("reset_on_activation = false", 0.1, false));
-    assert!(
-        !goes_from_zoom("", 0.49, true),
-        "a drag would be carried along"
-    );
+    use Meanwhile::*;
+    assert!(goes_from_zoom("", 0.49, Nothing));
+    assert!(!goes_from_zoom("", 0.5, Nothing), "clicks reach the app");
+    assert!(!goes_from_zoom("interact_min = 0.0", 0.1, Nothing));
+    assert!(!goes_from_zoom("reset_on_activation = false", 0.1, Nothing));
+}
+
+/// A view that goes carries along what is dragged.
+#[test]
+fn a_drag_holds_a_view_below_interact_min_and_an_open_menu_does_not() {
+    assert!(!goes_from_zoom("", 0.49, Meanwhile::MouseDrag));
+    assert!(!goes_from_zoom("", 0.49, Meanwhile::TouchDrag), "touch");
+    assert!(goes_from_zoom("", 0.49, Meanwhile::OpenMenu), "menu");
 }
 
 /// An app that asks for the focus for the window that has it, as some do when
@@ -735,6 +828,10 @@ fn the_focus_passes_to_a_window_whole_on_the_other_display_and_no_view_moves() {
         f.state().config.auto_navigate_on_close = false;
     });
     assert_eq!(moved, none, "without auto_navigate_on_close");
+    let moved = views_moved_by_passing_on((3100, 100), |_, second| {
+        look_at(second, (2000.0, -1000.0), 0.5);
+    });
+    assert_eq!(moved, none, "at interact_min");
 }
 
 #[test]
@@ -748,4 +845,11 @@ fn the_focus_passes_to_a_window_not_whole_on_the_other_display_and_the_pointers_
             .raise_and_focus(&editor, SERIAL_COUNTER.next_serial());
     });
     assert_eq!(covered, [[FIRST]; 3], "under a video");
+    for resets in [true, false] {
+        let tiny = views_moved_by_passing_on((3100, 100), |f, second| {
+            look_at(second, (0.0, -1000.0), 0.25);
+            f.state().config.zoom_reset_on_activation = resets;
+        });
+        assert_eq!(tiny, [[FIRST]; 3], "in an overview, resets {resets}");
+    }
 }
