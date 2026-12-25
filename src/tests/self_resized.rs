@@ -16,8 +16,8 @@ use crate::state::{StageWindow, configured_window_size};
 use super::client::ClientId;
 use super::resize_ipc::client_resizes_itself;
 use super::{
-    Fixture, ack_with_size, adopt_last_configure, config, last_configured, map_window, park_view,
-    settle, tick_until_settled, window_by_app_id,
+    Fixture, ack_but_keep_size, ack_with_size, adopt_last_configure, config, last_configured,
+    map_window, park_view, settle, tick_until_settled, window_by_app_id,
 };
 
 const LOC: (i32, i32) = (300, 200);
@@ -114,6 +114,145 @@ fn alt_tab(f: &mut Fixture, _window: &Window) {
 fn msg_focus(f: &mut Fixture, window: &Window) {
     let id = f.state().stage.id_of(window).unwrap().0;
     dispatch(Request::Focus(Some(WindowSelector::Id(id))), f.state()).unwrap();
+}
+
+fn msg_resize(f: &mut Fixture, window: &Window, (w, h): (u16, u16)) {
+    let id = f.state().stage.id_of(window).unwrap().0;
+    let request = Request::Resize {
+        window: Some(WindowSelector::Id(id)),
+        to: Some((i32::from(w), i32::from(h))),
+    };
+    dispatch(request, f.state()).unwrap();
+}
+
+/// What asks a window for another size.
+#[derive(Clone, Copy, Debug)]
+enum Asked {
+    FullscreenExit,
+    MsgResize,
+}
+
+impl Asked {
+    /// The size the window draws, and the one it is asked for.
+    fn sizes(self) -> ((u16, u16), (u16, u16)) {
+        match self {
+            Asked::FullscreenExit => ((1920, 1080), (800, 600)),
+            Asked::MsgResize => ((640, 480), (1600, 900)),
+        }
+    }
+}
+
+/// A window whose client has acked the size it was asked for and has drawn the
+/// old one once more. The focus and the view are at `editor`, far off.
+fn acked_but_not_drawn(f: &mut Fixture, asked: Asked) -> (Window, ClientId, WlSurface, Window) {
+    let id = f.add_client();
+    let (editor, _) = window_at(f, id, "editor", (9000, 0), (400, 300));
+    let id = f.add_client();
+    let (game, surface) = match asked {
+        Asked::FullscreenExit => {
+            let (game, surface) = window_at(f, id, "game", LOC, asked.sizes().1);
+            focus(f, &game);
+            f.state().execute_action(&Action::ToggleFullscreen);
+            f.double_roundtrip(id);
+            adopt_last_configure(f, id, &surface);
+            f.state().execute_action(&Action::ToggleFullscreen);
+            (game, surface)
+        }
+        Asked::MsgResize => {
+            let (game, surface) = window_at(f, id, "game", LOC, asked.sizes().0);
+            focus(f, &game);
+            msg_resize(f, &game, asked.sizes().1);
+            (game, surface)
+        }
+    };
+    ack_but_keep_size(f, id, &surface);
+    let (old, new) = asked.sizes();
+    assert_eq!(game.geometry().size, size(old), "precondition");
+    assert_eq!(configured_window_size(&game), size(new), "precondition");
+    focus(f, &editor);
+    park_view(f, Point::from((9000.0, 0.0)), 1.0);
+    (game, id, surface, editor)
+}
+
+/// The place of a window of this size in the middle of the screen.
+fn middle((w, h): (u16, u16)) -> Edges {
+    let (x, y) = ((1920.0 - f64::from(w)) / 2.0, (1080.0 - f64::from(h)) / 2.0);
+    (x, y, x + f64::from(w), y + f64::from(h))
+}
+
+#[test]
+fn a_window_that_acks_before_it_draws_ends_in_the_middle() {
+    let ways: [(&str, Go); 3] = [
+        ("center-window", center_window),
+        ("Alt+Tab", alt_tab),
+        ("msg focus", msg_focus),
+    ];
+    let mut off = Vec::new();
+    for asked in [Asked::FullscreenExit, Asked::MsgResize] {
+        for (way, go) in ways {
+            let mut f = Fixture::new();
+            f.add_output(1, (1920, 1080));
+            f.skip_baseline_check();
+            let (game, id, surface, editor) = acked_but_not_drawn(&mut f, asked);
+            let (_, new) = asked.sizes();
+
+            go(&mut f, &game);
+            client_resizes_itself(&mut f, id, &surface, new);
+            assert_eq!(focused(&mut f).as_deref(), Some("game"));
+            let first = on_screen(&mut f, &game);
+            focus(&mut f, &editor);
+            go(&mut f, &game);
+            let second = on_screen(&mut f, &game);
+
+            if (first, second) != (middle(new), middle(new)) {
+                off.push((asked, way, first, second));
+            }
+        }
+    }
+    assert!(off.is_empty(), "{off:#?}");
+}
+
+/// The old size is the app's own once it has drawn the one asked for.
+#[test]
+fn a_window_back_at_the_size_it_had_before_the_request_is_centred_at_that() {
+    for asked in [Asked::FullscreenExit, Asked::MsgResize] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        f.skip_baseline_check();
+        let (game, id, surface, _) = acked_but_not_drawn(&mut f, asked);
+        let (old, new) = asked.sizes();
+
+        for own in [new, (1000, 700), old] {
+            client_resizes_itself(&mut f, id, &surface, own);
+            center_window(&mut f, &game);
+            assert_eq!(
+                on_screen(&mut f, &game),
+                middle(own),
+                "{asked:?}, own {own:?}"
+            );
+        }
+    }
+}
+
+/// The ack of the first request has the size of the second one too.
+#[test]
+fn a_size_asked_for_again_after_the_app_took_another_counts_before_it_is_drawn() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    let id = f.add_client();
+    let (game, surface) = window_at(&mut f, id, "game", LOC, (800, 600));
+    msg_resize(&mut f, &game, (640, 480));
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    client_resizes_itself(&mut f, id, &surface, (1600, 900));
+
+    msg_resize(&mut f, &game, (640, 480));
+    center_window(&mut f, &game);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+
+    assert_eq!(on_screen(&mut f, &game), middle((640, 480)));
 }
 
 #[test]

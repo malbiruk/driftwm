@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 
 use smithay::output::Output;
+use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::compositor::with_states;
 
@@ -189,10 +190,11 @@ impl DriftWm {
 
     /// The size `element`'s stage position was written for. A fit, a step
     /// resize or an exit writes the position at once and asks the client for
-    /// the size, so until the client has committed after acking that size, the
-    /// size asked for; then what it committed, which a terminal rounds down to
-    /// whole cells. Pending configures cannot tell: smithay drops one at the
-    /// ack, and a toolkit acks on receipt and draws on its next frame.
+    /// the size, so until the client has answered, the size asked for; then
+    /// what it committed, which a terminal rounds down to whole cells. An ack is
+    /// no answer: a toolkit acks on receipt and can draw its old size once more.
+    /// Only an exit and a resize keep that size on record; after any other
+    /// request the first commit that follows the ack counts.
     pub(super) fn placed_size(&self, element: &StageWindow) -> Size<i32, Logical> {
         let Some((window, toplevel)) = element.client().and_then(|w| Some((w, w.toplevel()?)))
         else {
@@ -209,10 +211,19 @@ impl DriftWm {
         if resize_grab && !self.placement_owns_size(window) {
             return window.geometry().size;
         }
+        let drawn = window.geometry().size;
         let asked = super::configured_window_size(window);
-        let answered = toplevel.with_committed_state(|state| state.and_then(|s| s.size));
-        if answered == Some(asked) {
-            window.geometry().size
+        let id = toplevel.wl_surface().id();
+        let draws_old_size = self
+            .pending_recenter
+            .get(&id)
+            .is_some_and(|owed| owed.pre_exit_size == drawn)
+            || self
+                .pending_resizes
+                .get(&id)
+                .is_some_and(|resize| resize.requested == asked && !resize.redrawn);
+        if super::answered_configured_size(window) && !draws_old_size {
+            drawn
         } else {
             asked
         }

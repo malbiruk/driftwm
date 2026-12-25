@@ -849,6 +849,24 @@ fn growing_the_outermost_window_inward_flies_no_view_at_its_wall() {
     assert_eq!(canvas(&mut f)[2], 3412.0);
 }
 
+/// The client acks the step and draws its old size once more: at the place the
+/// step gave the window that one ends short of the wall.
+#[test]
+fn an_old_frame_after_the_ack_of_a_step_flies_no_view_at_the_wall() {
+    let (mut f, output) = fixture("");
+    let (id, surface, _) = at_bs_wall(&mut f, &output);
+
+    f.state()
+        .execute_action(&driftwm::config::Action::GrowWindow(
+            driftwm::config::Direction::Left,
+        ));
+    ack_but_keep_size(&mut f, id, &surface);
+    f.pump(2);
+
+    assert!(!in_flight(&output));
+    assert_eq!(canvas(&mut f)[2], 3412.0);
+}
+
 #[test]
 fn msg_resize_of_the_outermost_window_flies_no_view_at_its_wall() {
     let (mut f, output) = fixture("");
