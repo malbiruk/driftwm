@@ -9,6 +9,7 @@ main.report {
 }
 html:not(.canvas) .report h1 { margin-bottom: 20px; font-size: 40px; }
 .report h2 { margin: 56px 0 14px; font-size: 24px; }
+.report h3 { font-family: var(--mono); }
 .report section > ul { padding-left: 20px; }
 .report section > ul > li + li { margin-top: 6px; }
 

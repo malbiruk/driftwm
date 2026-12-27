@@ -19,6 +19,27 @@
   font-style: italic;
   font-display: swap;
 }
+@font-face {
+  font-family: "Open Sans";
+  src: url("fonts/open-sans-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Open Sans";
+  src: url("fonts/open-sans-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Open Sans";
+  src: url("fonts/open-sans-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
 
 :root {
   --cloud: #dcaab5;
@@ -39,7 +60,8 @@
   --bar-h: 46px;
   --bar-pad: 24px;
   --accent: #9c1f55;
-  --font: "Courier Prime", "Courier New", monospace;
+  --font: "Open Sans", system-ui, sans-serif;
+  --mono: "Courier Prime", "Courier New", monospace;
   --pad: 24px;
   --outline: rgb(255 255 255 / 0.5);
   /* Bars, from strong to pale: driftwm's own, then everybody else's. */
@@ -99,7 +121,7 @@ body {
   color: var(--ink);
 }
 
-h1, h2 { margin: 0; }
+h1, h2 { margin: 0; font-family: var(--mono); }
 h1 { margin-bottom: 16px; font-size: 52px; font-weight: 400; line-height: 1.12; letter-spacing: -0.02em; }
 h2 { font-size: 20px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; }
 h3 { margin: 0 0 8px; font-size: 16px; }
@@ -115,7 +137,7 @@ a:hover { color: var(--accent); }
 
 button { font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer; }
 
-code, pre { font-family: var(--font); font-size: 15px; }
+code, pre, .cmds { font-family: var(--mono); font-size: 15px; }
 
 /* Which parts each mode shows. The base is the page without JavaScript. */
 html:not(.js) .js-only,
@@ -142,7 +164,7 @@ html:not(.webgl) .with-gl { display: none !important; }
 .btn.primary { background: var(--ink); color: var(--win); }
 .btn.primary:hover { background: var(--press); color: var(--win); }
 .btn:not(.primary) { height: auto; padding: 0; text-decoration: underline; text-underline-offset: 5px; font-weight: 400; }
-/* Courier Prime has no arrows, so the links point with a typed one. */
+/* The fonts here have no arrows, so the links point with a typed one. */
 .btn:not(.primary)::after { content: "\a0->" / ""; }
 .textbtn { padding: 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; }
 .textbtn:hover { color: var(--accent); }
@@ -186,6 +208,7 @@ html:not(.canvas) body { position: relative; padding-top: 56px; }
   padding: 0 max(24px, calc((100% - 1200px) / 2));
   background: var(--win);
   box-shadow: 0 1px 0 var(--line);
+  font-family: var(--mono);
 }
 @media print { .topbar { position: absolute; } }
 .skip { position: fixed; left: 8px; top: 8px; z-index: 20; padding: 8px 14px; border-radius: var(--radius); background: var(--win); }
@@ -280,7 +303,7 @@ html.canvas .brand:focus-visible { box-shadow: 0 0 0 6px var(--win), var(--win-s
 
 .note { color: var(--muted); font-size: 15px; font-style: italic; }
 #move tbody > tr > * { padding-top: 11px; padding-bottom: 11px; }
-#windows p, #about p, #screens p { text-wrap: balance; }
+#keys p, #windows p, #about p, #rules p, #screens p { text-wrap: balance; }
 #why p { text-wrap: pretty; }
 #about .links { column-gap: 16px; }
 .more a::after, .links a::after { content: " ->" / ""; }
@@ -323,7 +346,8 @@ tbody tr:last-child > * { border-bottom: 0; }
   border-radius: var(--radius-small);
 }
 .copy:hover { border-color: var(--ink); }
-p code { padding: 0 3px; border-radius: 4px; font-size: inherit; background: var(--tint); }
+/* Its own line height would push the lines apart: the two fonts sit at different heights. */
+p code { padding: 0 3px; border-radius: 4px; font-size: inherit; line-height: 1; background: var(--tint); }
 /* An option or a package name stays whole: a line may not end in its hyphen. */
 .code .nb { white-space: nowrap; }
 .code .h { color: var(--accent); }
@@ -332,7 +356,7 @@ p code { padding: 0 3px; border-radius: 4px; font-size: inherit; background: var
 
 .tabs { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 14px; width: max-content; max-width: 100%; }
 .tabs button { height: 32px; padding: 0; border: 0; background: none; font-size: 15px; color: var(--muted); }
-.tabs button[aria-selected="true"] { color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
+.tabs button[aria-selected="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
 .panel { margin-bottom: 18px; }
 html.js .panel { margin-bottom: 0; }
 html.js .panel:not(.shown), html.js .panel h3 { display: none; }
@@ -585,6 +609,7 @@ html.canvas .topnav { height: 40px; padding: 0 16px; gap: 20px; }
   align-items: center;
   height: 40px;
   padding: 0 4px;
+  font-family: var(--mono);
   font-size: 14px;
   white-space: nowrap;
 }
