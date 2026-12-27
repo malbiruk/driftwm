@@ -62,7 +62,6 @@
   --accent: #9c1f55;
   --font: "Open Sans", system-ui, sans-serif;
   --mono: "Courier Prime", "Courier New", monospace;
-  --title: 20px;
   --text: 16px;
   --small: 15px;
   --tiny: 14px;
@@ -131,7 +130,7 @@ body {
 
 h1, h2 { margin: 0; font-family: var(--mono); }
 h1 { margin-bottom: 16px; font-size: 52px; font-weight: 400; line-height: 1.12; letter-spacing: -0.02em; }
-h2 { font-size: var(--title); font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 20px; font-weight: 700; line-height: 1.2; text-wrap: balance; }
 h3 { margin: 0 0 8px; font-size: var(--text); }
 p, ul, table { margin: 0 0 14px; }
 .body > :last-child, .panel > :last-child { margin-bottom: 0; }
@@ -254,7 +253,6 @@ html:not(.canvas) .cluster > * { margin: 0; }
 }
 
 .win, .report {
-  --title: 18px;
   --text: 15px;
   --small: 14px;
   --tiny: 13px;
@@ -265,7 +263,7 @@ html:not(.canvas) .cluster > * { margin: 0; }
 }
 /* On a phone they are the page, so their text has its sizes. */
 @media (max-width: 599px) {
-  html:not(.canvas) :is(.win, .report) { --title: inherit; --text: inherit; --small: inherit; --tiny: inherit; --code: inherit; --leading: inherit; }
+  html:not(.canvas) :is(.win, .report) { --text: inherit; --small: inherit; --tiny: inherit; --code: inherit; --leading: inherit; }
 }
 
 .win {
