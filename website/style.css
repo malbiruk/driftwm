@@ -172,8 +172,6 @@ html:not(.webgl) .with-gl { display: none !important; }
 .btn.primary { background: var(--ink); color: var(--win); }
 .btn.primary:hover { background: var(--press); color: var(--win); }
 .btn:not(.primary) { height: auto; padding: 0; text-decoration: underline; text-underline-offset: 5px; font-weight: 400; }
-/* The fonts here have no arrows, so the links point with a typed one. */
-.btn:not(.primary)::after { content: "\a0->" / ""; }
 .textbtn { padding: 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; }
 .textbtn:hover { color: var(--accent); }
 .hero a:not(.primary):hover { color: inherit; text-decoration-thickness: 2px; }
@@ -330,8 +328,6 @@ html.canvas .brand:focus-visible { box-shadow: 0 0 0 6px var(--win), var(--win-s
 #move tbody > tr > * { padding-top: 11px; padding-bottom: 11px; }
 #keys p, #windows p, #about p, #rules p, #screens p { text-wrap: balance; }
 #why p, #benchmark p, .report :is(p, li) { text-wrap: pretty; }
-#about .links { column-gap: 16px; }
-.more a::after, .links a::after { content: " ->" / ""; }
 /* Wrapped lines hang, so each fact still reads as one. */
 .facts { list-style: none; padding: 0; }
 .facts li { padding-left: 20px; text-indent: -20px; }
