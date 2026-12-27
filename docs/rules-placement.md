@@ -96,13 +96,15 @@ Monitor for fullscreen, and the first one it is pinned to, by connector name.
 [[window_rules]]
 title            = "Picture-in-Picture"
 pinned_to_screen = true
+pin_over_fullscreen = true
 position         = [540, -350]
 size             = [570, 320]
 ```
 
 A pinned window stays at its place on the monitor while the canvas moves and zooms below it.
 It is above the other windows and below the panels. Good for a video, a call or a small
-tool.
+tool. With `pin_over_fullscreen = true`, it also stays visible above fullscreen windows on
+the same monitor.
 
 - `position` counts from the middle of the monitor, with y up. Without it the window is in
   the middle. A position that is partly off the monitor is moved inside when the window opens.
@@ -114,13 +116,19 @@ tool.
   pinned.
 - With `widget = true` it can't be moved, with `widget = "movable"` it can.
 
-<!-- settings: window_rules.pinned_to_screen -->
+<!-- settings: window_rules.pinned_to_screen, window_rules.pin_over_fullscreen -->
 
 In each `[[window_rules]]` entry:
 
 ### `pinned_to_screen`
 
 `true` pins the window to the screen. `toggle-pin-to-screen` unpins it.
+
+### `pin_over_fullscreen`
+
+`true` keeps this pinned window visible above fullscreen windows.
+
+- `false or omit`: fullscreen covers it, the default.
 
 <!-- /settings -->
 

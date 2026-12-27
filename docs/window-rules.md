@@ -72,7 +72,7 @@ pattern with `*`, so in practice it matches no window.
 
 Every rule that matches counts, not only the first. They are read from top to bottom:
 
-- A later rule wins for `decoration`, `opacity`, `position`, `size`, `fullscreen`,
+- A later rule wins for `decoration`, `opacity`, `position`, `size`, `fullscreen`, `pin_over_fullscreen`,
   `focus_on_open`, `output`, `border_width`, `border_color`, `border_color_focused`,
   `corner_radius`, `shadow`, `layer_order`, `suspend_on_close` and `restore_windows`.
 - `pinned_to_screen`, `widget`, `blur` and `preserve_aspect_ratio` stay on when one rule has
@@ -97,6 +97,22 @@ opacity = 1.0        # no transparency for this one
 
 The last rule fits a window opened with `kitty --title nvim nvim`. It doesn't count when
 nvim starts later in an open kitty, because the title is read when the window opens.
+
+## Pins over fullscreen
+
+By default, a fullscreen window covers every pinned window on its monitor. To keep a pinned
+window visible and interactive above fullscreen, add `pin_over_fullscreen = true` to its
+matching rule alongside `pinned_to_screen = true`:
+
+```toml
+[[window_rules]]
+app_id = "picture-in-picture"
+pinned_to_screen = true
+pin_over_fullscreen = true
+```
+
+Set `pin_over_fullscreen = false` or leave it out to let fullscreen cover the pin. This field
+only changes pinned windows; it does not pin a window by itself.
 
 ## When a rule counts
 

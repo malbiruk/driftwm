@@ -905,6 +905,8 @@
 # #                           only when its parent window has it (default: true)
 # #   output                — monitor for fullscreen, and the first one it is pinned to, by connector name
 # #   pinned_to_screen      — `true` pins the window to the screen. `toggle-pin-to-screen` unpins it
+# #   pin_over_fullscreen   — `true` keeps this pinned window visible above fullscreen windows
+# #                             false or omit — fullscreen covers it, the default
 # #   widget                — a window below all others that `Alt+Tab` and the navigation leave out
 # #                             true — can't be moved or resized by hand. `driftwm msg move` still moves it
 # #                             "movable" — can be moved and resized, and snaps to other widgets
@@ -950,6 +952,7 @@
 # # [[window_rules]]
 # # title            = "Picture-in-Picture"
 # # pinned_to_screen = true
+# # pin_over_fullscreen = true
 # # position         = [0, -300]
 # #
 # # Example: a game that gets mod+f

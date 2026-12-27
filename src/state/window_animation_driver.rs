@@ -116,7 +116,25 @@ impl DriftWm {
         window: &Window,
         output_fullscreen: bool,
     ) -> bool {
-        !output_fullscreen && self.pinned_picture_of(id, window)
+        (!output_fullscreen || self.pin_over_fullscreen(window))
+            && self.pinned_picture_of(id, window)
+    }
+
+    pub(crate) fn pin_over_fullscreen(&self, window: &Window) -> bool {
+        window
+            .wl_surface()
+            .as_deref()
+            .and_then(driftwm::config::applied_rule)
+            .is_some_and(|rule| rule.pin_over_fullscreen)
+    }
+
+    pub(crate) fn has_pin_over_fullscreen(&self, output: &Output) -> bool {
+        self.stage.pinned_windows().any(|(element, site)| {
+            site.output == output.name()
+                && element
+                    .client()
+                    .is_some_and(|window| self.pin_over_fullscreen(window))
+        })
     }
 
     /// True if a canvas rect intersects some output that can actually draw it

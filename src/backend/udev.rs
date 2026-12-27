@@ -3230,7 +3230,8 @@ fn render_frame_inner(
     if !conceals_canvas {
         surface.scanout_refused = false;
     }
-    let fullscreen_window_drawn = !data.visually_fullscreen_windows_on(output).is_empty();
+    let fullscreen_window_drawn = !data.visually_fullscreen_windows_on(output).is_empty()
+        && !data.has_pin_over_fullscreen(output);
     let overlay_layer_mapped = smithay::desktop::layer_map_for_output(output)
         .layers_on(smithay::wayland::shell::wlr_layer::Layer::Overlay)
         .any(crate::state::layer_is_mapped);

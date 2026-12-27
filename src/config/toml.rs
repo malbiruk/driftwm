@@ -394,6 +394,8 @@ pub(super) struct WindowRuleFile {
     /// (center, Y-up), not a canvas coordinate.
     #[serde(default)]
     pub pinned_to_screen: bool,
+    /// Draw and hit-test the pin above a fullscreen window on its output.
+    pub pin_over_fullscreen: Option<bool>,
     /// Override the global `suspend_on_close` for matched windows. Escape hatch
     /// for terminals / scratchpads that should always really close (or always
     /// suspend). `None` inherits the global setting.

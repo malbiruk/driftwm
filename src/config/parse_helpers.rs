@@ -601,6 +601,7 @@ pub(super) fn parse_window_rule(
         focus_on_open: r.focus_on_open,
         widget,
         pinned_to_screen: r.pinned_to_screen,
+        pin_over_fullscreen: r.pin_over_fullscreen,
         suspend_on_close: r.suspend_on_close,
         restore_windows,
         preserve_aspect_ratio: r.preserve_aspect_ratio,

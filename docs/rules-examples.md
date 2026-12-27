@@ -84,6 +84,7 @@ pass_mouse = ["alt+left", "alt+middle", "alt+right"]
 [[window_rules]]
 title                 = "Picture-in-Picture"
 pinned_to_screen      = true
+pin_over_fullscreen   = true
 position              = [540, -350]
 size                  = [570, 320]
 preserve_aspect_ratio = true

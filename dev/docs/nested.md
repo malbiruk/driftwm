@@ -17,12 +17,14 @@ those, use the rig.
 - `jq`, and `foot` or `alacritty` (`NESTED_TERM` picks one).
 - A build of this tree: `cargo build --bin driftwm`. The script runs
   `target/debug/driftwm` of its checkout; `NESTED_BIN` names another binary.
+- `NESTED_CONFIG` can point to a config file copied into the nested instance.
 
 ## Commands
 
 ```sh
 dev/scripts/nested up                    # start it; prints "up on wayland-N"
 dev/scripts/nested client fillA          # a terminal with app_id fillA, once it maps
+dev/scripts/nested client demo -- sh -lc 'printf "Demo\\n"; exec sleep infinity'
 dev/scripts/nested wins                  # id, app_id, position, size, focus per window
 dev/scripts/nested win 0                 # one window's position and size
 dev/scripts/nested id fillA              # the id of an app_id
@@ -36,11 +38,26 @@ dev/scripts/nested msg state --json      # any driftwm msg command, not settled
 dev/scripts/nested down                  # stop it and the clients it started
 ```
 
+To try the pinned-window fullscreen rule, start the nested compositor with the
+checked-in test config and open two terminal clients:
+
+```sh
+NESTED_CONFIG="$PWD/dev/config/pin-over-fullscreen.toml" dev/scripts/nested up
+dev/scripts/nested client pin-demo -- sh -lc 'printf "Pinned over fullscreen\\n"; exec sleep infinity'
+dev/scripts/nested client fullscreen-demo -- sh -lc 'clear; exec sleep infinity'
+```
+
+Focus `fullscreen-demo` and press `Alt+F` or `Super+F` inside the nested window.
+The `pin-demo` terminal should remain visible and clickable above it. In a
+nested session the usual `Mod` is Alt; Super may be captured by the host desktop.
+Stop the test with `dev/scripts/nested down`.
+
 Positions and the camera are canvas coordinates, Y up, as in
 [the IPC docs](../../docs/ipc.md). One instance runs per user; its files live
-in `$XDG_RUNTIME_DIR/driftwm-nested/` until `down`. Its config holds only
-`autostart = []`, so neither your config nor its autostart reaches it. Stop
-it with `down`, not `pkill`: a `pkill` pattern also matches a driftwm desktop.
+in `$XDG_RUNTIME_DIR/driftwm-nested/` until `down`. By default its config holds
+only `autostart = []`; with `NESTED_CONFIG`, it copies that file instead. Your
+normal config and autostart don't reach it. Stop it with `down`, not `pkill`:
+a `pkill` pattern also matches a driftwm desktop.
 
 ## The pin
 

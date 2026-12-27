@@ -1,0 +1,17 @@
+autostart = []
+mod_key = "alt"
+
+[keybindings]
+"alt+f" = "toggle-fullscreen"
+"super+f" = "toggle-fullscreen"
+
+[[window_rules]]
+app_id = "pin-demo"
+pinned_to_screen = true
+pin_over_fullscreen = true
+position = [520, -330]
+size = [560, 320]
+
+[[window_rules]]
+app_id = "fullscreen-demo"
+size = [960, 600]

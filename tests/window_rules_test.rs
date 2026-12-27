@@ -14,6 +14,7 @@ fn bare_rule(app_id: Option<&str>, title: Option<&str>) -> WindowRule {
         focus_on_open: None,
         widget: None,
         pinned_to_screen: false,
+        pin_over_fullscreen: None,
         suspend_on_close: None,
         restore_windows: None,
         preserve_aspect_ratio: false,
@@ -578,6 +579,31 @@ fn applied_rule_pinned_to_screen_defaults_to_false() {
     let rule = bare_rule(Some("foot"), None);
     let applied = AppliedWindowRule::from(&rule);
     assert!(!applied.pinned_to_screen);
+}
+
+#[test]
+fn pin_over_fullscreen_defaults_to_false() {
+    let rule = bare_rule(Some("foot"), None);
+    assert!(!AppliedWindowRule::from(&rule).pin_over_fullscreen);
+}
+
+#[test]
+fn pin_over_fullscreen_copies_and_uses_the_last_matching_rule() {
+    let on = WindowRule {
+        pin_over_fullscreen: Some(true),
+        ..bare_rule(Some("foot"), None)
+    };
+    let off = WindowRule {
+        pin_over_fullscreen: Some(false),
+        ..bare_rule(Some("foot"), None)
+    };
+
+    let mut applied = AppliedWindowRule::from(&on);
+    assert!(applied.pin_over_fullscreen);
+    applied.merge_from(&off);
+    assert!(!applied.pin_over_fullscreen);
+    applied.merge_from(&on);
+    assert!(applied.pin_over_fullscreen);
 }
 
 #[test]

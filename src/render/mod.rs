@@ -741,7 +741,14 @@ where
         let Some(loc) = state.stage.position_of(window) else {
             continue;
         };
-        if output_fullscreen && !fullscreen_windows.contains(window) {
+        let pin_over_fullscreen = output_fullscreen
+            && state.is_pinned(window)
+            && state.pin_over_fullscreen(window)
+            && state
+                .stage
+                .pin_of(window)
+                .is_some_and(|site| site.output == name);
+        if output_fullscreen && !fullscreen_windows.contains(window) && !pin_over_fullscreen {
             continue;
         }
         let geom_loc = window.geometry().loc;

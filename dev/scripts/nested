@@ -26,7 +26,8 @@ usage() {
     cat <<'EOF'
 usage: nested <command>
   up | down                 start / stop the nested instance (down also stops its clients)
-  client <app_id>           start a terminal with this app_id in it, wait until it maps
+  client <app_id> [-- command args...]
+                             start a terminal with this app_id, optionally running a command
   wins | win <id> | id <a>  every window / one window / the id of an app_id
   view | settle             camera and zoom now / once the view and the windows hold still
   act <action> [args]       run a config action, settled
@@ -37,6 +38,7 @@ usage: nested <command>
 
 NESTED_BIN  the driftwm binary (default: target/debug/driftwm of this checkout)
 NESTED_TERM foot or alacritty (default: the first one installed)
+NESTED_CONFIG a config file copied into the nested instance (default: minimal config)
 EOF
 }
 
@@ -128,7 +130,12 @@ cmd_up() {
     mkdir -p -m 700 "$STATE"
     # Without --config the instance would read the caller's own config and
     # start a second copy of its autostart inside the nest.
-    echo 'autostart = []' >"$STATE/config.toml"
+    if [[ -n ${NESTED_CONFIG:-} ]]; then
+        [[ -r $NESTED_CONFIG ]] || die "NESTED_CONFIG is not readable: $NESTED_CONFIG"
+        cp -- "$NESTED_CONFIG" "$STATE/config.toml"
+    else
+        echo 'autostart = []' >"$STATE/config.toml"
+    fi
     echo "$WAYLAND_DISPLAY" >"$STATE/parent"
     local before pid path candidate display=
     before=$(sockets)
@@ -219,6 +226,9 @@ cmd_settle() {
 
 cmd_client() {
     local app_id=$1 term=${NESTED_TERM:-} t pid id
+    shift
+    if [[ ${1:-} == -- ]]; then shift; fi
+    local -a command=("$@")
     if [[ -z $term ]]; then
         for t in foot alacritty; do
             if command -v "$t" >/dev/null; then
@@ -231,8 +241,9 @@ cmd_client() {
     # The app_id is the handle every later read keys on.
     local -a argv
     case $term in
-        foot) argv=(foot --app-id "$app_id" --title "$CLIENT_MARK") ;;
-        alacritty) argv=(alacritty --class "$app_id" --title "$CLIENT_MARK") ;;
+        foot) argv=(foot --app-id "$app_id" --title "$CLIENT_MARK" "${command[@]}") ;;
+        alacritty) argv=(alacritty --class "$app_id" --title "$CLIENT_MARK")
+            if ((${#command[@]})); then argv+=(-e "${command[@]}"); fi ;;
         *) die "NESTED_TERM=$term: only foot and alacritty are supported" ;;
     esac
     command -v "$term" >/dev/null || die "$term is not installed"
@@ -286,7 +297,8 @@ main() {
     shift || true
     case $cmd in
         up | down | wins | view | settle) (($# == 0)) || { usage >&2; exit 2; } ;;
-        client | win | id | focus | shot) (($# == 1)) || { usage >&2; exit 2; } ;;
+        client) (($# >= 1)) || { usage >&2; exit 2; } ;;
+        win | id | focus | shot) (($# == 1)) || { usage >&2; exit 2; } ;;
         setview) (($# == 3)) || { usage >&2; exit 2; } ;;
         act) (($# >= 1)) || { usage >&2; exit 2; } ;;
         msg) ;;

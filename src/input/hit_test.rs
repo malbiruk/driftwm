@@ -345,6 +345,9 @@ impl DriftWm {
             if p.output != output_name {
                 continue;
             }
+            if self.is_fullscreen() && !self.pin_over_fullscreen(window) {
+                continue;
+            }
             let surface_origin = p.screen_pos - window.geometry().loc;
             let hit = if window
                 .surface_under(screen_pos - surface_origin.to_f64(), WindowSurfaceType::ALL)
@@ -450,7 +453,15 @@ impl DriftWm {
     }
 
     fn pinned_hit_output_on(&self, output: &smithay::output::Output) -> Option<String> {
-        if !self.stage.has_pinned() || self.is_output_fullscreen(output) {
+        if !self.stage.has_pinned()
+            || (self.is_output_fullscreen(output)
+                && !self.stage.pinned_windows().any(|(window, site)| {
+                    site.output == output.name()
+                        && window
+                            .client()
+                            .is_some_and(|client| self.pin_over_fullscreen(client))
+                }))
+        {
             return None;
         }
         Some(output.name())
@@ -483,6 +494,9 @@ impl DriftWm {
                 continue;
             };
             if p.output != output_name {
+                continue;
+            }
+            if self.is_fullscreen() && !self.pin_over_fullscreen(window) {
                 continue;
             }
             // Surface-tree (buffer) origin in output-relative screen coords.
@@ -562,6 +576,9 @@ impl DriftWm {
                 continue;
             };
             if p.output != output_name {
+                continue;
+            }
+            if self.is_output_fullscreen(output) && !self.pin_over_fullscreen(window) {
                 continue;
             }
             let loc = p.screen_pos.to_f64();

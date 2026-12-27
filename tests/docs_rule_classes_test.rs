@@ -81,6 +81,7 @@ fn rows() -> Vec<Row> {
         row!(focus_on_open, "true", "false"),
         row!(output, "\"DP-1\"", "\"DP-2\""),
         row!(pinned_to_screen, "true", "false"),
+        row!(pin_over_fullscreen, "true", "false"),
         row!(widget, "\"movable\"", "true"),
         row!(preserve_aspect_ratio, "true", "false"),
         row!(layer_order, "1", "2"),

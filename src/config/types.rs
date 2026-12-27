@@ -1003,6 +1003,8 @@ pub struct WindowRule {
     /// above normal windows). When set, `position` is output-relative
     /// (center, Y-up). Combine with `widget = true` to make it immovable.
     pub pinned_to_screen: bool,
+    /// Keep this pinned window visible and interactive over fullscreen windows.
+    pub pin_over_fullscreen: Option<bool>,
     /// Override the global `suspend_on_close` for matched windows. `None`
     /// inherits the global setting.
     pub suspend_on_close: Option<bool>,
@@ -1072,6 +1074,7 @@ pub struct AppliedWindowRule {
     pub focus_on_open: Option<bool>,
     pub widget: Option<WidgetKind>,
     pub pinned_to_screen: bool,
+    pub pin_over_fullscreen: bool,
     pub suspend_on_close: Option<bool>,
     pub restore_windows: Option<RestoreWindows>,
     pub preserve_aspect_ratio: bool,
@@ -1117,6 +1120,9 @@ impl AppliedWindowRule {
         self.widget = self.widget.max(rule.widget);
         if rule.pinned_to_screen {
             self.pinned_to_screen = true;
+        }
+        if let Some(value) = rule.pin_over_fullscreen {
+            self.pin_over_fullscreen = value;
         }
         if let Some(soc) = rule.suspend_on_close {
             self.suspend_on_close = Some(soc);
@@ -1190,6 +1196,7 @@ impl From<&WindowRule> for AppliedWindowRule {
             focus_on_open: rule.focus_on_open,
             widget: rule.widget,
             pinned_to_screen: rule.pinned_to_screen,
+            pin_over_fullscreen: rule.pin_over_fullscreen.unwrap_or(false),
             suspend_on_close: rule.suspend_on_close,
             restore_windows: rule.restore_windows,
             preserve_aspect_ratio: rule.preserve_aspect_ratio,
