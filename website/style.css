@@ -283,12 +283,10 @@ html:not(.canvas) .cluster > * { margin: 0; }
   min-height: var(--bar-h);
   display: flex;
   align-items: center;
-  padding: 8px calc(var(--bar-h) + 6px) 8px var(--bar-pad);
+  padding: 8px var(--bar-pad);
   user-select: none;
   -webkit-user-select: none;
 }
-/* No close button there. */
-html:not(.canvas) .bar { padding-right: var(--bar-pad); }
 .close {
   position: absolute;
   top: 0;
@@ -561,7 +559,10 @@ html.canvas .win, html.canvas .decal {
 }
 html.canvas .win { height: calc(var(--h) * 1px); contain: layout; }
 html.canvas .body { overflow: hidden; }
-html.canvas .bar { cursor: grab; }
+/* A title bar as on a real window: the title in the middle, its small letters as high as those of the text below.
+   The room for the × is on both sides, so the middle is the window's. */
+html.canvas .bar { justify-content: center; padding: 8px calc(var(--bar-h) + 6px); text-align: center; cursor: grab; }
+html.canvas h2 { font-size: 18px; }
 /* Zoomed out a window is one target: a click flies to it, a drag moves it, nothing inside reacts.
    A finger still needs the title bar. */
 html.canvas.far .win, html.canvas.far .bar { cursor: pointer; }
