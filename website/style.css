@@ -400,8 +400,9 @@ html.js #video video:not(.on) { visibility: hidden; }
   .play::after, .play:hover::after { background: ButtonText; }
 }
 .on ~ .play { display: none; }
-/* Zoomed out, a window's content takes no clicks; the fullscreen video still must. */
-#video video:fullscreen { pointer-events: auto; cursor: auto; }
+/* Zoomed out, a window's content takes no clicks; the fullscreen video still must. On a screen that isn't 16:9,
+   `cover` would cut its sides off. */
+#video video:fullscreen { object-fit: contain; pointer-events: auto; cursor: auto; }
 .tag { position: absolute; left: 16px; bottom: 16px; margin: 0; padding: 4px 12px; border-radius: var(--radius-small); background: var(--win); color: var(--ink); box-shadow: 0 1px 4px rgba(30, 10, 25, 0.25); font-size: 14px; line-height: 1.4; }
 
 .cmds { margin: 0 0 14px; padding: 6px; border-radius: var(--radius); background: var(--tint); }
