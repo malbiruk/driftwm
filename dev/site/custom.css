@@ -21,6 +21,8 @@
     --content-max-width: 780px;
     --page-padding: 24px;
     --title-font: "Courier Prime", "Courier New", monospace;
+    --mono-font: var(--title-font);
+    --code-font-size: 0.9375em;
     --radius: 10px;
     --radius-small: 6px;
 }
@@ -94,8 +96,9 @@ html:not(.js) {
     margin-block-start: 0;
 }
 #mdbook-menu-bar {
+    /* book.js sets `top` on every scroll and would move the bar off the screen. */
     position: fixed !important;
-    inset: 0 0 auto 0;
+    inset: 0 0 auto 0 !important;
     height: var(--menu-bar-height);
     margin: 0;
     padding: 0 16px;
@@ -275,10 +278,13 @@ html.js .sidebar-iframe-outer {
     border-radius: var(--radius);
 }
 
+/* Its own line height would push the lines apart: the two fonts sit at
+ * different heights. */
 :not(pre) > code.hljs {
     padding: 0.1em 0.35em;
     border-radius: 4px;
     background: var(--tint);
+    line-height: 1;
 }
 .content pre > code.hljs {
     padding: 14px 18px;

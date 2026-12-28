@@ -1,14 +1,15 @@
 /* The page of the benchmark: one sheet of paper to read and scroll. */
 main.report {
-  max-width: 860px;
+  max-width: 620px;
   margin: 40px auto 88px;
-  padding: 40px 48px 48px;
+  padding: 36px 40px 40px;
   background: var(--win);
   border-radius: var(--radius);
   box-shadow: var(--win-shadow);
 }
-html:not(.canvas) .report h1 { margin-bottom: 20px; font-size: 40px; }
-.report h2 { margin: 56px 0 14px; font-size: 24px; }
+html:not(.canvas) .report h1 { margin-bottom: 20px; font-size: 36px; }
+.report h2 { margin: 56px 0 14px; font-size: 22px; }
+.report h3 { font-family: var(--mono); }
 .report section > ul { padding-left: 20px; }
 .report section > ul > li + li { margin-top: 6px; }
 
@@ -19,15 +20,16 @@ html:not(.canvas) .report h1 { margin-bottom: 20px; font-size: 40px; }
 .scroll { margin: 28px 0 24px; overflow-x: auto; }
 .scroll table { margin: 0; }
 .scroll th + th, .scroll td { padding-left: 14px; text-align: right; white-space: nowrap; }
-.scroll th:first-child { min-width: 150px; }
+.scroll th:first-child { min-width: 90px; }
 .scroll [scope="rowgroup"] { padding-top: 20px; }
 .scroll tbody + tbody > tr:first-child > *, .scroll tbody:not(:last-child) > tr:last-child > * { border-bottom: 1px dashed var(--dash); }
 
 summary { width: max-content; cursor: pointer; text-decoration: underline; text-underline-offset: 4px; }
 summary:hover { color: var(--accent); }
-details h3 { margin: 32px 0 8px; font-size: 18px; }
+@media (pointer: coarse) { summary { margin: -9px 0; padding: 9px 0; } }
+details h3 { margin: 32px 0 8px; font-size: 17px; }
 
-.report small { font-size: 14px; font-weight: 400; color: var(--muted); }
+.report small { font-size: var(--tiny); font-weight: 400; color: var(--muted); white-space: nowrap; }
 .plot { --room: 52px; }
 .memory { --name: 160px; --steps: 3; }
 .track {
@@ -64,5 +66,10 @@ details h3 { margin: 32px 0 8px; font-size: 18px; }
 @media (max-width: 699px) {
   main.report { margin: 16px auto; padding: 24px 16px 28px; width: calc(100% - 24px); }
   html:not(.canvas) .report h1 { font-size: 32px; }
+}
+@media (max-width: 599px) {
+  /* One name takes two lines there. */
   .memory { --name: 84px; }
+  .memory li { min-height: 28px; }
+  .scroll th:first-child { min-width: 150px; }
 }

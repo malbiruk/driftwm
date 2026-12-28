@@ -19,6 +19,27 @@
   font-style: italic;
   font-display: swap;
 }
+@font-face {
+  font-family: "Open Sans";
+  src: url("fonts/open-sans-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Open Sans";
+  src: url("fonts/open-sans-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Open Sans";
+  src: url("fonts/open-sans-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
 
 :root {
   --cloud: #dcaab5;
@@ -39,8 +60,16 @@
   --bar-h: 46px;
   --bar-pad: 24px;
   --accent: #9c1f55;
-  --font: "Courier Prime", "Courier New", monospace;
+  --font: "Open Sans", system-ui, sans-serif;
+  --mono: "Courier Prime", "Courier New", monospace;
+  --text: 16px;
+  --small: 15px;
+  --tiny: 14px;
+  --code: 15px;
+  --leading: 1.55;
   --pad: 24px;
+  /* The width of page view between its margins. */
+  --page: 1200px;
   --outline: rgb(255 255 255 / 0.5);
   /* Bars, from strong to pale: driftwm's own, then everybody else's. */
   --own-1: var(--accent);
@@ -95,14 +124,14 @@ html[data-ground="light"] { --cloud: #ebebed; }
 
 body {
   margin: 0;
-  font: 400 16px/1.55 var(--font);
+  font: 400 var(--text)/var(--leading) var(--font);
   color: var(--ink);
 }
 
-h1, h2 { margin: 0; }
+h1, h2 { margin: 0; font-family: var(--mono); }
 h1 { margin-bottom: 16px; font-size: 52px; font-weight: 400; line-height: 1.12; letter-spacing: -0.02em; }
-h2 { font-size: 20px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; }
-h3 { margin: 0 0 8px; font-size: 16px; }
+h2 { font-size: 20px; font-weight: 700; line-height: 1.2; text-wrap: balance; }
+h3 { margin: 0 0 8px; font-size: var(--text); }
 p, ul, table { margin: 0 0 14px; }
 .body > :last-child, .panel > :last-child { margin-bottom: 0; }
 html:not(.canvas) .body > :has(+ .canvas-only:last-child) { margin-bottom: 0; }
@@ -115,7 +144,7 @@ a:hover { color: var(--accent); }
 
 button { font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer; }
 
-code, pre { font-family: var(--font); font-size: 15px; }
+code, pre, .cmds { font-family: var(--mono); font-size: var(--code); }
 
 /* Which parts each mode shows. The base is the page without JavaScript. */
 html:not(.js) .js-only,
@@ -142,8 +171,6 @@ html:not(.webgl) .with-gl { display: none !important; }
 .btn.primary { background: var(--ink); color: var(--win); }
 .btn.primary:hover { background: var(--press); color: var(--win); }
 .btn:not(.primary) { height: auto; padding: 0; text-decoration: underline; text-underline-offset: 5px; font-weight: 400; }
-/* Courier Prime has no arrows, so the links point with a typed one. */
-.btn:not(.primary)::after { content: "\a0->" / ""; }
 .textbtn { padding: 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; }
 .textbtn:hover { color: var(--accent); }
 .hero a:not(.primary):hover { color: inherit; text-decoration-thickness: 2px; }
@@ -183,9 +210,10 @@ html:not(.canvas) body { position: relative; padding-top: 56px; }
   justify-content: space-between;
   gap: 16px;
   height: 56px;
-  padding: 0 max(24px, calc((100% - 1200px) / 2));
+  padding: 0 max(24px, calc((100% - var(--page)) / 2));
   background: var(--win);
   box-shadow: 0 1px 0 var(--line);
+  font-family: var(--mono);
 }
 @media print { .topbar { position: absolute; } }
 .skip { position: fixed; left: 8px; top: 8px; z-index: 20; padding: 8px 14px; border-radius: var(--radius); background: var(--win); }
@@ -196,7 +224,9 @@ html:not(.canvas) body { position: relative; padding-top: 56px; }
 /* As high as the bar, for a finger. */
 .topbar a, .topnav button { display: flex; align-items: center; align-self: stretch; }
 
-main { display: block; max-width: 1248px; margin: 0 auto; padding: 0 24px 88px; }
+/* One window below the other: no wider than their text reads well. */
+@media (max-width: 899px) { :root { --page: 600px; } }
+main { display: block; max-width: calc(var(--page) + 48px); margin: 0 auto; padding: 0 24px 88px; }
 html:not(.canvas) #world > * + * { margin-top: 88px; }
 html:not(.canvas) #world > .demo { margin-top: 8px; }
 html:not(.canvas) .cluster > * { margin: 0; }
@@ -221,8 +251,20 @@ html:not(.canvas) .cluster > * { margin: 0; }
   .stack { grid-template-rows: auto 1fr; }
   #keys, #rules, #benchmark { grid-area: 1 / 2 / span 2; }
 }
-/* About's column is 608 px, which leaves too little beside it below 1120 px. */
-@media (max-width: 1119px) { #why, #benchmark, #about { grid-area: auto / 1 / auto / -1; } }
+
+.win, .report {
+  --text: 15px;
+  --small: 14px;
+  --tiny: 13px;
+  --code: 14px;
+  --leading: 1.5;
+  font-size: var(--text);
+  line-height: var(--leading);
+}
+/* On a phone they are the page, so their text has its sizes. */
+@media (max-width: 599px) {
+  html:not(.canvas) :is(.win, .report) { --text: inherit; --small: inherit; --tiny: inherit; --code: inherit; --leading: inherit; }
+}
 
 .win {
   position: relative;
@@ -241,7 +283,7 @@ html:not(.canvas) .cluster > * { margin: 0; }
   min-height: var(--bar-h);
   display: flex;
   align-items: center;
-  padding: 8px calc(var(--bar-h) + 6px) 8px var(--bar-pad);
+  padding: 8px var(--bar-pad);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -278,23 +320,21 @@ html.canvas .brand:focus-visible { box-shadow: 0 0 0 6px var(--win), var(--win-s
 
 .body { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 6px var(--pad) var(--pad); }
 
-.note { color: var(--muted); font-size: 15px; font-style: italic; }
+.note { color: var(--muted); font-size: var(--small); font-style: italic; }
 #move tbody > tr > * { padding-top: 11px; padding-bottom: 11px; }
-#windows p, #about p, #screens p { text-wrap: balance; }
-#why p { text-wrap: pretty; }
-#about .links { column-gap: 16px; }
-.more a::after, .links a::after { content: " ->" / ""; }
+#keys p, #windows p, #about p, #rules p, #screens p { text-wrap: balance; }
+#why p, #benchmark p, .report :is(p, li) { text-wrap: pretty; }
 /* Wrapped lines hang, so each fact still reads as one. */
 .facts { list-style: none; padding: 0; }
 .facts li { padding-left: 20px; text-indent: -20px; }
 .facts :is(a, span) { white-space: nowrap; }
 .links { display: flex; flex-wrap: wrap; gap: 6px 22px; }
 
-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+table { width: 100%; border-collapse: collapse; font-size: var(--small); }
 th, td { padding: 9px 14px 9px 0; text-align: left; vertical-align: top; border-bottom: 1px dashed var(--dash); }
 th:last-child, td:last-child { padding-right: 0; }
 tbody th { font-weight: 700; }
-thead th { font-weight: 400; font-size: 15px; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; padding-top: 0; }
+thead th { font-weight: 400; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; padding-top: 0; }
 thead td { padding-top: 0; }
 tbody tr:last-child > * { border-bottom: 0; }
 
@@ -305,7 +345,6 @@ tbody tr:last-child > * { border-bottom: 0; }
   line-height: 1.5;
   background: var(--tint);
   border-radius: var(--radius);
-  font-size: 14.5px;
   /* Wrapped, never scrolled: a scrolled line would slide under the Copy button. */
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -317,28 +356,29 @@ tbody tr:last-child > * { border-bottom: 0; }
   right: 7px;
   height: 30px;
   padding: 0 12px;
-  font-size: 14px;
+  font-size: var(--tiny);
   background: var(--win);
   border: 1px solid var(--dash);
   border-radius: var(--radius-small);
 }
 .copy:hover { border-color: var(--ink); }
-p code { padding: 0 3px; border-radius: 4px; font-size: inherit; background: var(--tint); }
+/* Its own line height would push the lines apart: the two fonts sit at different heights. */
+p code { padding: 0 3px; border-radius: 4px; font-size: inherit; line-height: 1; background: var(--tint); }
 /* An option or a package name stays whole: a line may not end in its hyphen. */
 .code .nb { white-space: nowrap; }
 .code .h { color: var(--accent); }
 .code .o, .code .v { color: var(--muted); }
 .code .c { color: var(--muted); font-style: italic; }
 
-.tabs { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 14px; width: max-content; max-width: 100%; }
-.tabs button { height: 32px; padding: 0; border: 0; background: none; font-size: 15px; color: var(--muted); }
-.tabs button[aria-selected="true"] { color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 14px; width: max-content; max-width: 100%; }
+.tabs button { position: relative; height: 32px; padding: 0; border: 0; background: none; font-size: var(--small); color: var(--muted); }
+.tabs button[aria-selected="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
 .panel { margin-bottom: 18px; }
 html.js .panel { margin-bottom: 0; }
 html.js .panel:not(.shown), html.js .panel h3 { display: none; }
 
 .keylist, .projects, .names, .cmds { list-style: none; padding: 0; }
-.keylist li { display: flex; align-items: baseline; padding: 4px 0; font-size: 15px; color: var(--muted); }
+.keylist li { display: flex; align-items: baseline; padding: 4px 0; font-size: var(--small); color: var(--muted); }
 .keylist li::before { content: ""; flex: 1 1 16px; margin: 0 8px; border-bottom: 2px dotted var(--dots); }
 .keylist li:first-child { padding-top: 0; }
 .keys { order: -1; color: var(--ink); font-weight: 700; }
@@ -353,7 +393,7 @@ html.js .panel:not(.shown), html.js .panel h3 { display: none; }
 
 /* Bar charts. --max is the end of the axis, --v the length of a bar or of one part of it. The number after a bar may
    stand in the room at the right of the axis. */
-.plot { --name: 84px; --room: 24px; margin: 0 0 14px; font-size: 15px; line-height: 1.2; }
+.plot { --name: 84px; --room: 24px; margin: 0 0 14px; font-size: var(--small); line-height: 1.2; }
 .plot ul { margin: 0; padding: 0; list-style: none; }
 .plot li { display: grid; grid-template-columns: var(--name) 1fr; align-items: center; min-height: 22px; padding-right: var(--room); }
 .plot .own { font-weight: 700; }
@@ -377,8 +417,8 @@ html.canvas .swatches { grid-template-columns: repeat(4, 1fr); }
 .swatch { position: relative; display: block; cursor: pointer; }
 .swatch input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
 .swatch canvas { display: block; width: 100%; height: auto; aspect-ratio: 260 / 120; border-radius: var(--radius); background: var(--tint); }
-.swatch span { display: block; margin-top: 6px; font-size: 15px; font-weight: 600; }
-.swatch small { display: block; font-size: 14px; font-weight: 400; color: var(--muted); }
+.swatch span { display: block; margin-top: 6px; font-size: var(--small); font-weight: 600; }
+.swatch small { display: block; font-size: var(--tiny); font-weight: 400; color: var(--muted); }
 .swatch input:checked + canvas { outline: 2px solid var(--ink); outline-offset: 2px; }
 .swatch input:focus-visible + canvas { outline: 2px solid var(--ink); outline-offset: 5px; }
 
@@ -400,24 +440,37 @@ html.js #video video:not(.on) { visibility: hidden; }
   .play::after, .play:hover::after { background: ButtonText; }
 }
 .on ~ .play { display: none; }
-/* Zoomed out, a window's content takes no clicks; the fullscreen video still must. */
-#video video:fullscreen { pointer-events: auto; cursor: auto; }
-.tag { position: absolute; left: 16px; bottom: 16px; margin: 0; padding: 4px 12px; border-radius: var(--radius-small); background: var(--win); color: var(--ink); box-shadow: 0 1px 4px rgba(30, 10, 25, 0.25); font-size: 14px; line-height: 1.4; }
+/* Zoomed out, a window's content takes no clicks; the fullscreen video still must. On a screen that isn't 16:9,
+   `cover` would cut its sides off. */
+#video video:fullscreen { object-fit: contain; pointer-events: auto; cursor: auto; }
+.tag { position: absolute; left: 16px; bottom: 16px; margin: 0; padding: 4px 12px; border-radius: var(--radius-small); background: var(--win); color: var(--ink); box-shadow: 0 1px 4px rgba(30, 10, 25, 0.25); font-size: var(--tiny); line-height: 1.4; }
 
 .cmds { margin: 0 0 14px; padding: 6px; border-radius: var(--radius); background: var(--tint); }
 .cmds button {
   display: block;
   width: 100%;
+  min-height: 40px;
   padding: 8px 10px;
   border: 0;
   border-radius: var(--radius-small);
   background: none;
-  font-size: 14.5px;
   text-align: left;
 }
 .cmds button span { color: var(--muted); }
 .cmds button:hover { background: var(--line); }
 .cmds button:focus-visible { outline-offset: 0; }
+
+/* 40 px for a finger. Only the rows that wrap move apart. */
+@media (pointer: coarse) {
+  .btn:not(.primary), .links a { margin: -9px 0; padding: 9px 0; }
+  .more a { padding: 10px 0; }
+  .links { row-gap: 18px; }
+  .tabs button::after, .copy::after, .projects a::before { content: ""; position: absolute; }
+  .tabs button::after { inset: -4px 0; }
+  .copy::after { inset: -6px; }
+  .projects li { position: relative; }
+  .projects a::before { inset: 0; }
+}
 
 /* From 1000 px the hero and the video sit side by side, as on the canvas. */
 @media (min-width: 1000px) {
@@ -471,7 +524,7 @@ html:not(.canvas) .outline { max-width: 554px; margin-left: auto; margin-right: 
   [data-ground="paper"]:not(.canvas) .hero-text::before { inset: -16px -8px -18px; }
   html:not(.canvas) .win { --pad: 20px; --bar-pad: 20px; }
   html:not(.canvas) .outline { padding: 24px; }
-  html:not(.canvas) .tabs { gap: 2px; margin-left: -8px; }
+  html:not(.canvas) .tabs { column-gap: 2px; margin-left: -8px; }
   html:not(.canvas) .tabs button { padding: 0 8px; }
 }
 
@@ -506,7 +559,10 @@ html.canvas .win, html.canvas .decal {
 }
 html.canvas .win { height: calc(var(--h) * 1px); contain: layout; }
 html.canvas .body { overflow: hidden; }
-html.canvas .bar { cursor: grab; }
+/* A title bar as on a real window: the title in the middle, its small letters as high as those of the text below.
+   The room for the × is on both sides, so the middle is the window's. */
+html.canvas .bar { justify-content: center; padding: 8px calc(var(--bar-h) + 6px); text-align: center; cursor: grab; }
+html.canvas h2 { font-size: 18px; }
 /* Zoomed out a window is one target: a click flies to it, a drag moves it, nothing inside reacts.
    A finger still needs the title bar. */
 html.canvas.far .win, html.canvas.far .bar { cursor: pointer; }
@@ -543,7 +599,7 @@ html.canvas .win.suspended .body, html.canvas .win.suspended .bar > *, html.canv
   padding: 0 16px;
   border: 0;
   background: none;
-  font-size: 15px;
+  font-size: var(--small);
   white-space: nowrap;
 }
 
@@ -584,6 +640,7 @@ html.canvas .topnav { height: 40px; padding: 0 16px; gap: 20px; }
   align-items: center;
   height: 40px;
   padding: 0 4px;
+  font-family: var(--mono);
   font-size: 14px;
   white-space: nowrap;
 }

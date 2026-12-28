@@ -7,6 +7,11 @@ https://github.com/user-attachments/assets/fb1cd5a1-242c-45d7-b302-952a15aaa24d
 The background can be much larger than the screen: a map of the world or a photo with billions
 of pixels, to pan over and to zoom out of.
 
+The video shows the whole Earth with 137 billion pixels, a file of 112 GB. The scripts of
+[gigapixel-earth](https://github.com/malbiruk/gigapixel-earth) make it. They need 150 GB of free
+space and several hours. The images are [Sentinel-2 cloudless](https://s2maps.eu) by EOX IT Services
+GmbH (contains modified Copernicus Sentinel data 2024), not for commercial use.
+
 Such an image has to be a **tiled pyramidal TIFF**: cut into small squares, and stored in several
 sizes. driftwm then loads only the squares in view, in the size that the zoom needs. A PNG or JPG
 goes to the GPU as a whole, which takes about 8000 to 16000 pixels on a side at most.

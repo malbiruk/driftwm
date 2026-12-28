@@ -234,7 +234,7 @@ def copy_referenced_assets(pages_text: str, src_dir: Path) -> None:
 def copy_website_files(website: Path, src_dir: Path) -> None:
     to_pages = src_dir / "website"
     for pattern, to in (
-        ("fonts/*.woff2", to_pages),
+        ("fonts/courier-prime-*.woff2", to_pages),
         ("logo.svg", to_pages),
         ("favicon.png", STAGE / "theme"),
     ):

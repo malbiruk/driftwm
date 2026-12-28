@@ -361,9 +361,9 @@ decoration <span class="o">=</span> <span class="v">"none"</span></code></pre></
     <div class="bar"><h2 id="script-h">Control it from scripts</h2></div>
     <div class="body">
       <p>driftwm msg sends commands to driftwm.<span class="canvas-only"> <span class="mouse-only">Click</span><span class="touch-only">Tap</span> a line to run it on this page.</span></p>
-      <div class="code page-only"><pre><code>$ driftwm msg action zoom-to-fit
+      <div class="code page-only"><pre><code>$ driftwm msg action <span class="nb">zoom-to-fit</span>
 $ driftwm msg zoom 0.5
-$ driftwm msg action home-toggle</code></pre></div>
+$ driftwm msg action <span class="nb">home-toggle</span></code></pre></div>
       <ul class="cmds canvas-only">
         <li><button type="button" data-act="all"><span aria-hidden="true">$ </span>driftwm msg action zoom-to-fit</button></li>
         <li><button type="button" data-act="half"><span aria-hidden="true">$ </span>driftwm msg zoom 0.5</button></li>
@@ -387,7 +387,7 @@ $ driftwm msg action home-toggle</code></pre></div>
   </section>
 </div>
 
-<div class="cluster stack" style="--cols:608px 1fr">
+<div class="cluster stack" style="--cols:556fr 632fr">
   <section class="win" id="why" tabindex="-1" aria-labelledby="why-h">
     <div class="bar" id="leaves-out"><h2 id="why-h">Why driftwm</h2></div>
     <div class="body">
@@ -419,7 +419,7 @@ $ driftwm msg action home-toggle</code></pre></div>
           <li><span>GNOME</span><span class="track"><i style="--v: 271.0"></i><b>271</b></span></li>
         </ul>
       </div>
-      <p>The second part is X11 support. With it turned off, driftwm takes 63 MiB.</p>
+      <p>The second part is X11 support. With it turned off, driftwm takes 63&nbsp;MiB.</p>
       <p class="more"><a href="benchmark.html">How it was measured</a></p>
     </div>
     <button class="close canvas-only" type="button" aria-label="Close Power and memory and keep its place"></button>
@@ -430,11 +430,12 @@ $ driftwm msg action home-toggle</code></pre></div>
       <p>This software is primarily built with AI.</p>
       <p>The name comes from panning: when you lift your fingers, the view drifts a little before it stops.</p>
       <ul class="facts">
-        <li>Written in Rust, <span>GPL-3.0-or-later</span>.</li>
+        <li>Written in Rust.</li>
         <li>Built on <a href="https://github.com/Smithay/smithay">smithay</a>.</li>
         <li>Inspired by <a href="https://codeberg.org/wh1tepearl/vxwm">vxwm</a>.</li>
         <li>Implementation details from <a href="https://github.com/niri-wm/niri">niri</a> and <a href="https://github.com/pop-os/cosmic-comp">cosmic-comp</a>.</li>
         <li>Mirrored on <a href="https://radicle.network/nodes/oak.radicle.garden/rad%3Az3thbkTvNKX7KHVperByrPk3tcKBz">Radicle</a>.</li>
+        <li>Licensed under <a href="https://github.com/malbiruk/driftwm/blob/main/LICENSE">GPL-3.0-or-later</a>.</li>
       </ul>
       <p class="links"><a href="https://github.com/malbiruk/driftwm/releases">Releases</a> <a href="https://github.com/malbiruk/driftwm/issues">Report a bug</a> <a href="https://github.com/malbiruk/driftwm/discussions">Discussions</a> <a href="https://github.com/malbiruk/driftwm/blob/main/website/CREDITS.md">Credits</a></p>
     </div>
