@@ -60,7 +60,7 @@ Programs started by driftwm, from `autostart`, a key or the launcher, get the va
 
 In `[env]`:
 
-Environment variables for every program that driftwm starts. They win over the ones driftwm sets itself: `MOZ_ENABLE_WAYLAND`, `QT_QPA_PLATFORM`, `SDL_VIDEODRIVER`, `GDK_BACKEND` and `ELECTRON_OZONE_PLATFORM_HINT`.
+Environment variables for every program that driftwm starts. They win over the ones driftwm sets itself: `MOZ_ENABLE_WAYLAND`, `QT_QPA_PLATFORM`, `SDL_VIDEO_DRIVER`, `GDK_BACKEND` and `ELECTRON_OZONE_PLATFORM_HINT`.
 
 **Example:**
 

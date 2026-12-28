@@ -42,7 +42,9 @@ use toml::{ConfigFile, PassListFile, expand_tilde};
 pub const TOOLKIT_DEFAULTS: &[(&str, &str)] = &[
     ("MOZ_ENABLE_WAYLAND", "1"),
     ("QT_QPA_PLATFORM", "wayland;xcb"),
-    ("SDL_VIDEODRIVER", "wayland,x11"),
+    // SDL3's SDL_VIDEO_DRIVER takes a fallback list. SDL2's SDL_VIDEODRIVER
+    // takes one driver name; a comma list breaks old bundled SDL2 (CS:GO).
+    ("SDL_VIDEO_DRIVER", "wayland,x11"),
     ("GDK_BACKEND", "wayland,x11"),
     ("ELECTRON_OZONE_PLATFORM_HINT", "wayland"),
 ];
