@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use driftwm::config::{Action, BTN_LEFT, Config};
 use driftwm::desktop_entry::DesktopEntryCache;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
-use smithay::utils::{Point, Size};
+use smithay::utils::{Point, SERIAL_COUNTER, Size};
 use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 
 use driftwm::window_ext::WindowExt;
@@ -3001,46 +3001,43 @@ fn auto_placement_reserves_no_ground_for_a_hidden_adopt() {
     let anchor_surface = map_window(&mut f, anchor_cid, "anchor", (400, 300));
     let anchor = window_by_app_id(&mut f, "anchor").unwrap();
     seat_at(&mut f, &anchor, (900, 500));
-    let anchor_elem = StageWindow::Client(anchor.clone());
-
-    // Same size as the hidden window, so seating it on the chosen slot blocks
-    // that slot exactly.
-    let placing_cid = f.add_client();
-    let placing_surface = map_window(&mut f, placing_cid, "placing", (300, 200));
-    let placing = window_by_app_id(&mut f, "placing").unwrap();
-
     let cid = f.add_client();
     let surface = hide_under_a_stand_in_drag(&mut f, cid, sid);
     let hidden = mapped_client(&mut f, "myapp").unwrap();
 
-    let auto_pos = |f: &mut Fixture, placing: &smithay::desktop::Window| {
-        let chrome = f
-            .state()
-            .element_chrome(&StageWindow::Client(placing.clone()));
+    // Same size as the hidden window, so seating that one on the chosen slot
+    // blocks the slot exactly.
+    let new_cid = f.add_client();
+    let slot_beside_anchor = |f: &mut Fixture| {
         f.state()
-            .auto_placement_pos(placing, Some(&anchor_elem), Size::from((300, 200)), chrome)
+            .raise_and_focus(&anchor, SERIAL_COUNTER.next_serial());
+        park_view(f, Point::from((0.0, 0.0)), 1.0);
+        let new_surface = map_window(f, new_cid, "new", (300, 200));
+        let new = window_by_app_id(f, "new").unwrap();
+        let slot = f.state().stage.position_of(&new).unwrap();
+        client_close(f, new_cid, &new_surface);
+        slot
     };
 
-    let slot = auto_pos(&mut f, &placing).expect("auto placement docks beside the anchor");
+    let slot = slot_beside_anchor(&mut f);
     // Park the hidden window on exactly that slot and ask again.
     seat_at(&mut f, &hidden, slot);
     assert_eq!(
-        auto_pos(&mut f, &placing),
-        Some(slot),
+        slot_beside_anchor(&mut f),
+        slot,
         "the slot is still free: nothing is drawn on it"
     );
 
     release_onto_a_dismissed_stand_in(&mut f, sid);
 
     assert_ne!(
-        auto_pos(&mut f, &placing),
-        Some(slot),
+        slot_beside_anchor(&mut f),
+        slot,
         "revealed, it does hold the slot — which is what makes the assertion \
          above about the hiding and not about the search order"
     );
 
     client_close(&mut f, cid, &surface);
-    client_close(&mut f, placing_cid, &placing_surface);
     client_close(&mut f, anchor_cid, &anchor_surface);
 }
 

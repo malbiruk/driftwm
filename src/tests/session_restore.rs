@@ -634,8 +634,8 @@ fn a_rule_decides_for_a_restored_stand_in_whether_its_edge_resizes() {
 }
 
 /// The window focused at quit comes back as focus on its stand-in, so the first
-/// window opened after a restart has an auto-placement anchor instead of landing
-/// in the middle of the viewport.
+/// window opened after a restart goes beside that one, and not beside another of
+/// its cluster.
 #[test]
 fn focus_round_trips_onto_the_restored_stand_in() {
     let tmp = TempDir::new();

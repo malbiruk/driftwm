@@ -143,7 +143,7 @@ impl PanGrabState {
         // access would deadlock there.
         if self.from_empty_canvas && !self.dragged {
             let serial = SERIAL_COUNTER.next_serial();
-            data.clear_focus_to_empty_canvas(serial);
+            data.set_window_focus(None, serial);
         }
     }
 

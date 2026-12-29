@@ -39,10 +39,9 @@
 # focus_placement = "center"
 
 # # Where a new window opens if no window rule gives it a place:
-# #   "auto"   — beside the focused window, or beside the nearest one in view. If there is no
-# #              room, at the place of "center", on top of the windows there. With no window
-# #              to go beside, as after a click on the empty canvas, at that place if it is
-# #              free, else in the nearest free one
+# #   "auto"   — at the place that `focus_placement` names. If a window is there, or closer
+# #              than `[snap] gap` and `[snap] distance` together, beside it, or beside the
+# #              focused window of its cluster. If there is no room, on top
 # #   "center" — at the place that `focus_placement` names, also on top of another window.
 # #              The view follows it
 # #   "cursor" — at the pointer, inside the part of the screen without panels. The view
@@ -322,7 +321,8 @@
                                # pixels, for `fill-window`, `focus_placement`, `focus-nearest` and
                                # `resize-to-snap`. `maximize-window` leaves none. An `[[outputs]]`
                                # entry can set another one for one monitor
-# distance = 24.0              # how close an edge has to come to snap, in screen pixels
+# distance = 24.0              # how close an edge has to come to snap, in screen pixels. New
+                               # windows use it too
 # break_force = 32.0           # how far to drag a snapped window until it comes loose, in
                                # screen pixels
 # corners = true               # parallel edges line up too, such as top and top

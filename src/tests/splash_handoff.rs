@@ -6,10 +6,10 @@
 //!
 //! Most anchor scenarios share one layout, at zoom 1 on a 1920×1080 output: W,
 //! another app's 400×300 window, sits at the canvas origin with the focus; the
-//! app's 800×600 splash S docks on W's right and takes the focus, and the camera
-//! lands on it. With the camera there an anchor on S picks S's far side for a
-//! 400×300 window, so docking against W tells the hand-off apart from a chain
-//! off S.
+//! app's 800×600 splash S has its place close to W's right, docks there and takes
+//! the focus, and the camera lands on it. With the camera there an anchor on S
+//! picks S's far side for a 400×300 window, so docking against W tells the
+//! hand-off apart from a chain off S.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -39,7 +39,7 @@ use super::real::TempDir;
 use super::relaunch::{begin_window, client_close, finish_window, inject_cache, present_token};
 use super::{
     Fixture, PositionOfI32, adopt_last_configure, config, give_ssd, keyboard_focus, map_window,
-    park_view, server_surface, settle, tick_until_settled,
+    park_view, server_surface, settle, tick_until_settled, window_by_app_id, window_position,
 };
 
 const SPLASH: (u16, u16) = (800, 600);
@@ -76,9 +76,13 @@ fn place(f: &mut Fixture, app_id: &str, size: (u16, u16), pos: (i32, i32)) -> Wi
     window
 }
 
-/// The camera on the canvas origin and `window` focused: the user working in it.
-fn focus_at_origin(f: &mut Fixture, window: &Window) {
-    park_view(f, Point::from((0.0, 0.0)), 1.0);
+/// The view in which an app's splash of [`SPLASH`]'s size has its place 20 px to
+/// the right of a [`MAIN`] window at the canvas origin.
+const SPLASH_BESIDE_W: (f64, f64) = (-140.0, 0.0);
+
+/// The camera at `view` and `window` focused: the user working in it.
+fn focus_in(f: &mut Fixture, view: (f64, f64), window: &Window) {
+    park_view(f, Point::from(view), 1.0);
     f.state()
         .raise_and_focus(window, SERIAL_COUNTER.next_serial());
 }
@@ -90,12 +94,12 @@ struct Launch {
     s_surface: ClientSurface,
 }
 
-/// W focused at the origin, then the app's splash S: it docks on W's right,
-/// takes the focus, and the camera lands on it.
+/// W focused, then the app's splash S: it docks on W's right, takes the focus,
+/// and the camera lands on it.
 fn launch(f: &mut Fixture) -> Launch {
     f.add_output(1, (1920, 1080));
     let w = place(f, "w", MAIN, (0, 0));
-    focus_at_origin(f, &w);
+    focus_in(f, SPLASH_BESIDE_W, &w);
     let app = f.add_client();
     let (s, s_surface) = open(f, app, "app", SPLASH);
     settle(f);
@@ -464,7 +468,7 @@ fn a_walled_in_anchor_hands_on_to_its_cluster_not_the_splash() {
     let left = place(&mut f, "left", (400, 300), (-412, 0));
     let top = place(&mut f, "top", (400, 400), (0, -412));
     let bottom = place(&mut f, "bottom", (400, 400), (0, 312));
-    focus_at_origin(&mut f, &w);
+    focus_in(&mut f, (-440.0, -390.0), &w);
     let app = f.add_client();
     let (s, _) = open(&mut f, app, "app", (200, 300));
     settle(&mut f);
@@ -494,7 +498,7 @@ fn an_anchor_with_no_room_falls_back_to_the_splash() {
     place(&mut f, "left", (400, 300), (-414, 0));
     place(&mut f, "top", (400, 400), (0, -414));
     place(&mut f, "bottom", (400, 400), (0, 314));
-    focus_at_origin(&mut f, &w);
+    focus_in(&mut f, (-440.0, -390.0), &w);
     let app = f.add_client();
     let (s, _) = open(&mut f, app, "app", (200, 300));
     settle(&mut f);
@@ -524,8 +528,7 @@ fn launch_with_no_room(f: &mut Fixture) -> ClientId {
     ] {
         place(f, app_id, MAIN, at);
     }
-    focus_at_origin(f, &w);
-    park_view(f, Point::from((-760.0, -390.0)), 1.0);
+    focus_in(f, (-760.0, -390.0), &w);
     let app = f.add_client();
     let (s, _) = open(f, app, "app", (200, 150));
     let at = frame(f, &s);
@@ -546,36 +549,66 @@ fn an_anchor_and_a_splash_with_no_room_are_covered() {
 }
 
 /// Test 8d. While the main window loads, the user pans until W is a third in
-/// view and the splash is not, and clicks on the empty canvas. W is still the
-/// anchor, so the main window opens on what is in the middle of the view.
+/// view and the splash is not. Neither is where the main window opens, so W is no
+/// anchor, and the main window docks on the window in the middle of the view.
 #[test]
-fn an_anchor_with_no_room_counts_after_a_click_too() {
+fn a_main_window_opens_where_the_user_went_from_the_splash() {
     let mut f = Fixture::new();
     let app = launch_with_no_room(&mut f);
     let surface = begin_window(&mut f, app, "app");
     park_view(&mut f, Point::from((-1770.0, -390.0)), 1.0);
-    let empty = Point::from((-1670.0, 610.0));
-    click(&mut f, &FakeDevice::mouse(), empty, BTN_LEFT);
 
     finish_window(&mut f, app, &surface, MAIN);
 
     let m = window_of(&mut f, "app", &surface);
-    let at = frame(&mut f, &m);
-    assert_eq!((at.x_low, at.y_low), (-1010.0, 0.0));
+    let there = window_by_app_id(&mut f, "far").unwrap();
+    assert!(adjacent(&mut f, &m, &there));
+}
+
+/// W is in view, but where the user panned to there is neither it nor the splash.
+#[test]
+fn a_main_window_opens_alone_on_the_empty_spot_the_user_went_to_from_the_splash() {
+    let mut f = Fixture::new();
+    let l = launch(&mut f);
+    park_view(&mut f, Point::from((-1300.0, -390.0)), 1.0);
+
+    let (m, _) = open(&mut f, l.app, "app", MAIN);
+
+    assert_eq!(window_position(&mut f, &m), (-540, 0).into());
+}
+
+/// W has the focus and is in view, 160 px from where the splash opens.
+#[test]
+fn a_main_window_opens_beside_a_splash_that_opened_alone_and_stays_there() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let w = place(&mut f, "w", MAIN, (0, 0));
+    focus_in(&mut f, (0.0, 0.0), &w);
+    let app = f.add_client();
+    let (s, s_surface) = open(&mut f, app, "app", SPLASH);
+    settle(&mut f);
+    assert_eq!(window_position(&mut f, &s), (560, 240).into());
+
+    let (m, _) = open(&mut f, app, "app", MAIN);
+    assert_eq!(window_position(&mut f, &m), (760, 852).into());
+
+    client_close(&mut f, app, &s_surface);
+    settle(&mut f);
+    assert_eq!(window_position(&mut f, &m), (760, 852).into());
 }
 
 /// Test 9. The splash closes while the main window waits for its first buffer:
 /// the main window keeps the splash's anchor, so it lands against W, not
-/// against whatever lies nearest the view centre.
+/// against the window nearest to the middle of its place.
 #[test]
 fn a_splash_closing_first_leaves_its_anchor_behind() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let w = place(&mut f, "w", MAIN, (0, 0));
-    let decoy = place(&mut f, "decoy", (300, 200), (700, 500));
-    focus_at_origin(&mut f, &w);
+    let decoy = place(&mut f, "decoy", (300, 200), (500, 330));
+    focus_in(&mut f, (-340.0, -390.0), &w);
     let app = f.add_client();
-    let (_, s_surface) = open(&mut f, app, "app", SPLASH);
+    let (_, s_surface) = open(&mut f, app, "app", MAIN);
     settle(&mut f);
 
     let m_surface = begin_window(&mut f, app, "app");
@@ -601,7 +634,7 @@ fn windows_of_a_running_app_chain_as_today() {
     let (real, _) = open(&mut f, app, "app", MAIN);
     f.state()
         .map_window(StageWindow::Client(real.clone()), (0, 0), false);
-    focus_at_origin(&mut f, &real);
+    focus_in(&mut f, SPLASH_BESIDE_W, &real);
     // The user types into it: the app's real window.
     key_press(&mut f, KEY_A);
     key_release(&mut f, KEY_A);
@@ -637,7 +670,7 @@ fn a_splash_that_adopted_a_slot_anchors_beside_it() {
     let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
     // Only the token can adopt: the splash is placed fresh first.
     f.state().expire_relaunch_fallback_for_test(sid);
-    focus_at_origin(&mut f, &w);
+    focus_in(&mut f, (0.0, 0.0), &w);
     let app = f.add_client();
     let (s, s_surface) = open(&mut f, app, "app", (300, 200));
     settle(&mut f);
@@ -668,7 +701,7 @@ fn a_pinned_splash_anchors_as_today() {
     f.add_output(1, (1920, 1080));
     let w = place(&mut f, "w", MAIN, (0, 0));
     let decoy = place(&mut f, "decoy", (300, 200), (900, 700));
-    focus_at_origin(&mut f, &w);
+    focus_in(&mut f, (0.0, 0.0), &w);
     let app = f.add_client();
     let (s, _) = open(&mut f, app, "app", SPLASH);
     settle(&mut f);

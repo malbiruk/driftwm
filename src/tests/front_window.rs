@@ -1293,7 +1293,7 @@ fn a_splash_closing_while_nothing_has_the_keyboard_moves_neither_keyboard_nor_ca
             open(&mut f, app, MAIN);
         }
         f.state()
-            .clear_focus_to_empty_canvas(SERIAL_COUNTER.next_serial());
+            .set_window_focus(None, SERIAL_COUNTER.next_serial());
         let before = view(&mut f);
 
         client_close(&mut f, app, &splash_surface);

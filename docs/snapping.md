@@ -52,7 +52,7 @@ Space to the edge of the screen or to a panel, in canvas pixels, for `fill-windo
 
 Default: `24.0`
 
-How close an edge has to come to snap, in screen pixels.
+How close an edge has to come to snap, in screen pixels. New windows use it too.
 
 ### `break_force`
 

@@ -1030,9 +1030,7 @@ impl DriftWm {
     }
 
     /// Point of `w` nearest `origin`, on the bare content rect (client geometry,
-    /// stand-in body) so an SSD bar strip doesn't skew it. Shared by directional
-    /// navigation and auto placement's anchor fallback so the two searches can't
-    /// drift apart on the measurement.
+    /// stand-in body) so an SSD bar strip doesn't skew it.
     pub fn element_closest_point(
         &self,
         origin: Point<f64, Logical>,

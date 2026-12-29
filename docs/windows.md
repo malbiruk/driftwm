@@ -23,15 +23,12 @@ windows with a fixed place on the canvas, below the others.
 
 ## Where a new window opens
 
-A new window opens next to the focused one, with a small gap, and the view moves to it.
-If less than a third of the focused window is in view, it opens next to the window nearest
-to the middle of the view. If there is no room, it opens in the middle of the view, or where
-[`focus_placement`](navigation.md#focus_placement) says, on top of the windows there.
-
-If no window has that much in view, or after a click on the empty canvas, it opens in the same
-place if nothing is there. Else it opens in the nearest free place, where it joins no
-[group](snapping.md). On a [canvas with a border](canvas.md#a-canvas-with-a-border) with no free
-place left, it opens on top of a window.
+A new window opens in the middle of the view, or where
+[`focus_placement`](navigation.md#focus_placement) says. If a window is there, or close enough
+to snap to, the new one opens next to it with a small gap, as part of its [group](snapping.md),
+and the view moves to it. If the focused window is in that group and at least a third of it is in
+view, the new one opens next to the focused window. If the group has no room, the new one opens
+on top.
 
 A [window rule](rules-placement.md) gives one app its own place and size.
 
@@ -45,7 +42,7 @@ Default: `"auto"`
 
 Where a new window opens if no window rule gives it a place:
 
-- `"auto"`: beside the focused window, or beside the nearest one in view. If there is no room, at the place of "center", on top of the windows there. With no window to go beside, as after a click on the empty canvas, at that place if it is free, else in the nearest free one.
+- `"auto"`: at the place that `focus_placement` names. If a window is there, or closer than `[snap] gap` and `[snap] distance` together, beside it, or beside the focused window of its cluster. If there is no room, on top.
 - `"center"`: at the place that `focus_placement` names, also on top of another window. The view follows it.
 - `"cursor"`: at the pointer, inside the part of the screen without panels. The view stays.
 

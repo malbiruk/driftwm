@@ -55,8 +55,8 @@ impl XdgShellHandler for DriftWm {
             })
             .unwrap_or_else(|| driftwm::canvas::CanvasLoc::rounded(self.config.home));
 
-        // Snapshot the focus anchor so `auto_placement_pos` can anchor a new
-        // window beside it once mapping steals focus; see `focused_anchor_element`.
+        // Snapshot the focus anchor so `auto_placement` can put a new window
+        // beside it once mapping steals focus; see `focused_anchor_element`.
         // Read before `map_window`: a focus intent still naming this wl_surface,
         // left by a toplevel that died on it, would then resolve to the new
         // window itself.

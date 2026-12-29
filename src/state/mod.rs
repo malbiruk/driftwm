@@ -183,11 +183,11 @@ use driftwm::canvas::{CanvasLoc, CanvasRect, MomentumState, ViewVelocity, ZoomDe
 use driftwm::config::{Action, BindingContext, Config, Direction, HotCorner, MouseAction};
 use driftwm::sharp_zoom::ZoomRest;
 
-/// Min visible fraction an element needs before auto-placement will anchor a
-/// new window to its cluster — of the focused window, and of every candidate
-/// the fallback picker considers. Lower than the navigation/activation thresholds:
-/// even a small sliver of the cluster on-screen is a stronger signal than the
-/// alternative (dropping the new window in the middle of an unrelated region).
+/// Min visible fraction the focused element needs for a new window to open beside
+/// it rather than beside another one of its cluster. Also what a young window's
+/// anchor needs to take its app's next window, and a restored stand-in to take the
+/// focus back. Lower than the navigation/activation thresholds: what the user works
+/// with counts while even a small part of it shows.
 pub(crate) const AUTO_PLACE_CLUSTER_THRESHOLD: f64 = 0.33;
 
 /// Capture state per output and protocol, or per captured toplevel. The damage
@@ -1194,11 +1194,6 @@ pub struct DriftWm {
     /// mapped to the client-requested output (if any). Resolved against window
     /// rules + active output when the deferred fullscreen fires on first commit.
     pub pending_fullscreen: HashMap<WlSurface, Option<Output>>,
-    /// Set only by a deliberate click on empty canvas, cleared by every focus
-    /// write. Lets auto placement tell "the user asked for a blank slate" (stay
-    /// centered) apart from "the anchor merely isn't usable" (fall back to the
-    /// nearest element in view).
-    pub suppress_auto_anchor: bool,
     /// Windows nobody has touched since their first placement, which a splash
     /// screen is among: their app's next windows anchor where they did.
     pub young_windows: young_windows::YoungWindows,

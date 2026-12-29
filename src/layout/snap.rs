@@ -27,6 +27,20 @@ impl SnapRect {
             y_high: self.y_high - by,
         }
     }
+
+    pub fn middle(&self) -> (f64, f64) {
+        (
+            (self.x_low + self.x_high) / 2.0,
+            (self.y_low + self.y_high) / 2.0,
+        )
+    }
+
+    /// From `(x, y)` to the nearest point of the rect; 0 inside it.
+    pub fn distance_to(&self, (x, y): (f64, f64)) -> f64 {
+        let dx = x - x.clamp(self.x_low, self.x_high);
+        let dy = y - y.clamp(self.y_low, self.y_high);
+        dx.hypot(dy)
+    }
 }
 
 /// Parameters for snap candidate search along one axis.

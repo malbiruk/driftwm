@@ -1,6 +1,7 @@
-//! Smart placement of a new window adjacent to a focused window's cluster.
+//! Smart placement of a new window: which window it opens beside
+//! ([`neighbour_at`]), and the slot in that one's cluster ([`place_auto`]).
 //!
-//! Algorithm: BFS the snap-cluster (closer members first). For each member
+//! The slot: BFS the snap-cluster (closer members first). For each member
 //! try *full-fit* (new range ⊆ member's parallel range) then *partial-fit*
 //! (overhang into free space). First valid candidate wins.
 //!
@@ -9,17 +10,16 @@
 //! gives L1 (centered on M), narrow sticks to the closer end. L3 ("overhang
 //! into free space outside M") is the partial-fit pass.
 //!
-//! Edge ordering is per-member: the viewport-near edge for the focused
-//! window may not be the same direction for a neighbor several columns away.
+//! Edge ordering is per-member: the edge near the point aimed at may not be the
+//! same direction for a neighbor several columns away.
 
 use std::collections::{HashSet, VecDeque};
 
-use crate::layout::cluster::adjacent_side;
+use crate::layout::cluster::{adjacent_side, cluster_of};
 use crate::layout::snap::SnapRect;
 
-/// Below this `|vc - m.center|`, viewport gives no clear directional bias
-/// (treat as centered on M). Above, the user has deliberately panned and
-/// that direction wins over heuristics.
+/// Below this `|vc - m.center|`, the point `vc` gives no clear directional bias
+/// (treat as centered on M). Above, that direction wins over heuristics.
 const VIEWPORT_DEADZONE: f64 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,13 +69,53 @@ enum FitMode {
     Partial,
 }
 
+/// The one of `windows` that a new window opens beside, and all that are in a
+/// cluster at its `place`. `None` when none is there: it opens alone.
+///
+/// At the place are those that a frame there covers, and those in `view` that
+/// it comes within `reach` of on both axes. `focused` is the one opened beside if
+/// its cluster is there, else the nearest to the middle of the place. `windows`
+/// go bottom to top, and of equally near ones the top-most counts.
+pub fn neighbour_at(
+    place: &SnapRect,
+    windows: &[SnapRect],
+    focused: Option<usize>,
+    view: &SnapRect,
+    reach: f64,
+    gap: f64,
+) -> Option<(usize, HashSet<usize>)> {
+    let within_reach = place.inset(-reach);
+    let at_place: Vec<usize> = (0..windows.len())
+        .filter(|&i| {
+            let w = &windows[i];
+            w.overlaps(place) || (w.overlaps(&within_reach) && w.overlaps(view))
+        })
+        .collect();
+
+    let indexed: Vec<(usize, SnapRect)> = windows.iter().copied().enumerate().collect();
+    let mut clusters = HashSet::new();
+    for i in &at_place {
+        if !clusters.contains(i) {
+            clusters.extend(cluster_of(i, &indexed, gap));
+        }
+    }
+
+    let middle = place.middle();
+    let nearest = at_place.into_iter().rev().min_by(|&a, &b| {
+        let distance = |i: usize| windows[i].distance_to(middle);
+        distance(a).total_cmp(&distance(b))
+    })?;
+    let beside = focused.filter(|i| clusters.contains(i)).unwrap_or(nearest);
+    Some((beside, clusters))
+}
+
 /// Place `(new_w, new_h)` adjacent to the focused window's cluster.
 /// Returns new rect's top-left (frame coords), or `None` if no fit.
 ///
 /// `windows` is every window's frame rect; `cluster_eligible` is the
 /// indices that may serve as anchors (excludes widgets/fullscreen).
-/// Ineligible windows still act as obstacles. `viewport_center` is
-/// canvas-space; `gap` matches the cluster definition.
+/// Ineligible windows still act as obstacles. `viewport_center` is the canvas
+/// point the edges are ordered toward; `gap` matches the cluster definition.
 pub fn place_auto(
     windows: &[Rect],
     focused_idx: usize,
@@ -166,7 +206,7 @@ pub fn place_auto_within(
                 }
             }
         } else {
-            // Deliberate pan: direction beats fit cleanliness. For each
+            // A clear direction beats fit cleanliness. For each
             // edge, try Full then Partial on the SAME edge before moving
             // on — Partial on the requested edge beats Full on a wrong
             // edge.
@@ -206,7 +246,7 @@ fn count_attachments(
 /// axis so the cluster grows 2D rather than continuing the line. Falls
 /// back to viewport order when both axes (or neither) are occupied.
 ///
-/// Only fires inside the viewport deadzone — deliberate pan always wins.
+/// Only fires inside the viewport deadzone: a clear direction always wins.
 /// Within an axis, ordering is inherited from `edge_order`.
 fn edge_order_for(
     m: &Rect,
@@ -537,6 +577,53 @@ mod tests {
             eligible.insert(i);
         }
         place_auto(windows, focused_idx, &eligible, new_w, new_h, vc, 4.0)
+    }
+
+    /// [`neighbour_at`] for a 100x100 window at the origin, in a view that goes
+    /// 500 past it on every side.
+    fn neighbour(windows: &[Rect], focused: Option<usize>, reach: f64) -> Option<usize> {
+        let place = r(0.0, 0.0, 100.0, 100.0).to_snap();
+        let rects: Vec<SnapRect> = windows.iter().map(|w| w.to_snap()).collect();
+        neighbour_at(&place, &rects, focused, &place.inset(-500.0), reach, 4.0).map(|(i, _)| i)
+    }
+
+    #[test]
+    fn a_window_is_at_the_place_within_reach_on_both_axes() {
+        let below_right = |x, y| neighbour(&[r(x, y, 50.0, 50.0)], None, 20.0);
+        assert_eq!(below_right(119.0, 0.0), Some(0));
+        assert_eq!(below_right(120.0, 0.0), None);
+        assert_eq!(below_right(119.0, 119.0), Some(0));
+        assert_eq!(below_right(119.0, 120.0), None);
+    }
+
+    #[test]
+    fn an_endless_reach_ends_at_the_view() {
+        let at = |x| neighbour(&[r(x, 0.0, 50.0, 50.0)], None, f64::INFINITY);
+        assert_eq!(at(599.0), Some(0));
+        assert_eq!(at(600.0), None);
+    }
+
+    /// The focused one is at the far end of the row that is at the place.
+    #[test]
+    fn the_focused_window_of_the_cluster_at_the_place_goes_first() {
+        let row = [
+            r(-312.0, 0.0, 100.0, 100.0),
+            r(-208.0, 0.0, 100.0, 100.0),
+            r(-104.0, 0.0, 100.0, 100.0),
+            r(-312.0, 200.0, 100.0, 100.0),
+        ];
+        assert_eq!(neighbour(&row, Some(0), 20.0), Some(0));
+        assert_eq!(neighbour(&row, Some(3), 20.0), Some(2));
+        assert_eq!(neighbour(&row, None, 20.0), Some(2));
+    }
+
+    /// The wide one covers the middle, though its own middle is farther off.
+    #[test]
+    fn the_nearest_point_counts_and_the_top_most_of_equals() {
+        let wide = r(40.0, 0.0, 900.0, 100.0);
+        let small = r(-20.0, 0.0, 40.0, 100.0);
+        assert_eq!(neighbour(&[wide, small], None, 20.0), Some(0));
+        assert_eq!(neighbour(&[wide, wide, small], None, 20.0), Some(1));
     }
 
     #[test]

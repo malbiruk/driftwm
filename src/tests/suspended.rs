@@ -3,7 +3,7 @@
 //! through the test-only [`DriftWm::insert_suspended_for_test`] hook —
 //! production never builds a suspended element in this chunk.
 
-use driftwm::canvas::{CanvasLoc, Chrome};
+use driftwm::canvas::CanvasLoc;
 use driftwm::config::{BTN_LEFT, Config};
 use driftwm::layout::snap::SnapState;
 use smithay::backend::input::InputTime;
@@ -14,9 +14,10 @@ use crate::decorations::DecorationHit;
 use crate::input::DecoTarget;
 use crate::state::{FocusIntent, FocusTarget, StageWindow, SuspendedId};
 
+use super::relaunch::{begin_window, finish_window};
 use super::{
-    Fixture, PositionOfI32, canvas_loc, config, give_ssd, is_activated, map_window, server_surface,
-    window_by_app_id,
+    Fixture, PositionOfI32, canvas_loc, config, give_ssd, is_activated, map_window, park_view,
+    server_surface, window_by_app_id,
 };
 
 /// The default config. A stand-in has its bar under any decoration mode; a
@@ -880,101 +881,89 @@ fn auto_placement_obstacle_includes_bar_strip() {
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "anchor", (200, 200));
-    let placing_surface = map_window(&mut f, id, "placing", (200, 200));
-    origin_view(&mut f);
-    let anchor = window_by_app_id(&mut f, "anchor").unwrap();
-    let placing = window_by_app_id(&mut f, "placing").unwrap();
-    f.state()
-        .map_window(StageWindow::Client(anchor.clone()), (500, 500), true);
-    let _ = placing_surface;
+    let anchor = StageWindow::Client(window_by_app_id(&mut f, "anchor").unwrap());
+    f.state().map_window(anchor.clone(), (500, 500), true);
 
-    // A suspended obstacle just below the anchor.
+    // The slot on the anchor's right goes down to y = 700: only the bar of this
+    // stand-in reaches into it.
     let sid = f
         .state()
-        .insert_suspended_for_test(1, (500, 760), Size::from((200, 200)), "s", "S");
+        .insert_suspended_for_test(1, (712, 720), Size::from((200, 200)), "s", "S");
+    let standin = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    assert_eq!(f.state().window_ssd_bar(&standin), 25);
+    let standin = f.state().visual_frame_rect(&standin).unwrap();
+    assert_eq!(standin.y_low, 695.0, "precondition");
 
-    // window_ssd_bar treats a suspended window as always-SSD, and its frame
-    // (obstacle rect) extends a full bar height above its content.
-    let elem = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
-    assert_eq!(f.state().window_ssd_bar(&elem), 25);
-    let frame = f.state().visual_frame_rect(&elem).unwrap();
-    assert!(
-        frame.y_low <= 760.0 - 25.0,
-        "the obstacle rect includes the title-bar strip"
+    // The new window's place is 20 px to the right of the anchor.
+    park_view(&mut f, pt(-140.0, 60.0), 1.0);
+    map_window(&mut f, id, "placing", (200, 200));
+
+    let placing = StageWindow::Client(window_by_app_id(&mut f, "placing").unwrap());
+    let placing = f.state().visual_frame_rect(&placing).unwrap();
+    assert_eq!(
+        (placing.x_low, placing.y_high),
+        (712.0, 683.0),
+        "beside the anchor, the gap above the bar"
     );
-
-    // Placement adjacent to the anchor must not land on the suspended frame.
-    if let Some(pos) = f.state().place_adjacent_to(
-        &StageWindow::Client(anchor.clone()),
-        &placing,
-        Size::from((200, 200)),
-        Chrome { bar: 25, border: 0 },
-    ) {
-        let (x, y) = (pos.x(), pos.y());
-        let new_top = y - 25.0; // frame top (above content)
-        let overlaps = x < frame.x_high
-            && frame.x_low < x + 200.0
-            && new_top < frame.y_high
-            && frame.y_low < y + 200.0;
-        assert!(!overlaps, "auto-placement avoided the suspended obstacle");
-    }
 
     f.state().dismiss_suspended(sid);
 }
 
-/// A stand-in is a full auto-placement citizen, not just an obstacle: with a
-/// neighbor of the same frame gap-adjacent to the anchor, a new window lands in
-/// the exact same slot whether that neighbor is a live SSD window or a stand-in
-/// — so the stand-in is an eligible adjacency target, placed beside, not just
-/// avoided.
+/// A stand-in is a full auto-placement citizen, not just an obstacle: with one at
+/// its place a new window lands in the exact same slot beside it as beside a live
+/// SSD window of the same frame.
 #[test]
 fn auto_placement_treats_a_stand_in_like_a_window() {
     // "nb" is SSD via a rule, so its live frame (bar + default border) matches a
     // stand-in's; every other placement input is identical across the two scenes.
     let toml = "[[window_rules]]\napp_id = \"nb\"\ndecoration = \"server\"\n";
 
-    let place = |stand_in: bool| -> Option<CanvasLoc> {
+    let place = |stand_in: bool| -> (i32, i32) {
         let mut f = Fixture::with_config(config(toml));
         f.add_output(1, (1920, 1080));
         let id = f.add_client();
         map_window(&mut f, id, "anchor", (200, 200));
-        let placing_surface = map_window(&mut f, id, "placing", (200, 200));
-        origin_view(&mut f);
-        let anchor = window_by_app_id(&mut f, "anchor").unwrap();
-        let placing = window_by_app_id(&mut f, "placing").unwrap();
-        let _ = placing_surface;
-        f.state()
-            .map_window(StageWindow::Client(anchor.clone()), (500, 500), true);
+        let anchor = StageWindow::Client(window_by_app_id(&mut f, "anchor").unwrap());
+        f.state().map_window(anchor, (500, 500), true);
         // Neighbor gap-adjacent to the anchor's right edge, so it clusters.
-        let nb_pos = (760, 500);
-        if stand_in {
-            f.state()
-                .insert_suspended_for_test(1, nb_pos, Size::from((200, 200)), "nb", "NB");
+        let nb_pos = (712, 500);
+        let nb = if stand_in {
+            let sid =
+                f.state()
+                    .insert_suspended_for_test(1, nb_pos, Size::from((200, 200)), "nb", "NB");
+            StageWindow::Suspended(f.state().find_suspended(sid).unwrap())
         } else {
-            let nb = f.add_client();
-            map_window(&mut f, nb, "nb", (200, 200));
-            let nb_win = window_by_app_id(&mut f, "nb").unwrap();
-            f.state()
-                .map_window(StageWindow::Client(nb_win), nb_pos, true);
-        }
-        let pos = f.state().place_adjacent_to(
-            &StageWindow::Client(anchor.clone()),
-            &placing,
-            Size::from((200, 200)),
-            Chrome { bar: 25, border: 0 },
-        );
+            map_window(&mut f, id, "nb", (200, 200));
+            let nb = StageWindow::Client(window_by_app_id(&mut f, "nb").unwrap());
+            f.state().map_window(nb.clone(), nb_pos, true);
+            nb
+        };
+        f.state()
+            .set_window_focus(None, SERIAL_COUNTER.next_serial());
+        // The middle of the view on the neighbor.
+        park_view(&mut f, pt(-148.0, 48.0), 1.0);
+        map_window(&mut f, id, "placing", (200, 200));
+
+        let placing = StageWindow::Client(window_by_app_id(&mut f, "placing").unwrap());
+        assert!(docked(&mut f, &placing, &nb), "stand-in: {stand_in}");
         // A throwaway measurement fixture — the scene is never torn down.
         f.skip_baseline_check();
-        pos
+        f.state().stage.position_of_i32(&placing).unwrap().into()
     };
 
-    let with_live = place(false);
-    let with_standin = place(true);
-    assert!(with_live.is_some(), "the live-neighbor scene finds a slot");
     assert_eq!(
-        with_standin, with_live,
+        place(true),
+        place(false),
         "a stand-in places a new window identically to a live window of the same frame"
     );
+}
+
+/// Whether `new` is gap-adjacent to `other` and doesn't overlap it.
+fn docked(f: &mut Fixture, new: &StageWindow, other: &StageWindow) -> bool {
+    let new = f.state().visual_frame_rect(new).unwrap();
+    let other = f.state().visual_frame_rect(other).unwrap();
+    let gap = f.state().config.snap_gap;
+    driftwm::layout::cluster::adjacent_side(&new, &other, gap).is_some() && !new.overlaps(&other)
 }
 
 /// The map-time anchor snapshot captures a focused stand-in the same way it
@@ -1001,9 +990,8 @@ fn focused_anchor_element_captures_a_focused_stand_in() {
     f.state().dismiss_suspended(sid);
 }
 
-/// A new window auto-places beside a focused stand-in: the map-time snapshot
-/// anchors on the stand-in, so placement docks the new window gap-adjacent to
-/// the stand-in's frame instead of dropping on top of it.
+/// A new window auto-places beside a focused stand-in at its place, gap-adjacent
+/// to the stand-in's frame instead of on top of it.
 #[test]
 fn auto_placement_anchors_a_new_window_against_a_focused_stand_in() {
     let mut f = Fixture::with_config(default_config());
@@ -1012,50 +1000,21 @@ fn auto_placement_anchors_a_new_window_against_a_focused_stand_in() {
     // A visible stand-in the user is hovering (sloppy focus focuses it).
     let sid = f
         .state()
-        .insert_suspended_for_test(1, (500, 500), Size::from((200, 200)), "s", "S");
+        .insert_suspended_for_test(1, (860, 440), Size::from((200, 200)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
-    // new_toplevel snapshots the focus that existed *before* the new window —
-    // the stand-in — so capture it now, before mapping steals focus.
-    let anchor = f.state().focused_anchor_element();
 
     let id = f.add_client();
     map_window(&mut f, id, "placing", (200, 200));
-    let placing = window_by_app_id(&mut f, "placing").unwrap();
 
-    let chrome = f
-        .state()
-        .element_chrome(&StageWindow::Client(placing.clone()));
-    let pos = f
-        .state()
-        .auto_placement_pos(&placing, anchor.as_ref(), Size::from((200, 200)), chrome)
-        .expect("auto placement anchored on the stand-in");
-
-    // Seat the new window and compare frames: docked gap-adjacent, not overlapping.
-    f.state()
-        .map_window(StageWindow::Client(placing.clone()), pos, true);
-    let new_frame = f
-        .state()
-        .visual_frame_rect(&StageWindow::Client(placing.clone()))
-        .unwrap();
+    let placing = StageWindow::Client(window_by_app_id(&mut f, "placing").unwrap());
     let standin = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
-    let standin_frame = f.state().visual_frame_rect(&standin).unwrap();
-    let gap = f.state().config.snap_gap;
-    assert!(
-        driftwm::layout::cluster::adjacent_side(&new_frame, &standin_frame, gap).is_some(),
-        "the new window docked gap-adjacent to the stand-in"
-    );
-    let overlaps = new_frame.x_low < standin_frame.x_high
-        && standin_frame.x_low < new_frame.x_high
-        && new_frame.y_low < standin_frame.y_high
-        && standin_frame.y_low < new_frame.y_high;
-    assert!(!overlaps, "and does not overlap the stand-in");
+    assert!(docked(&mut f, &placing, &standin));
 
     f.state().dismiss_suspended(sid);
 }
 
-/// If the anchored stand-in is dismissed between the snapshot and the placement,
-/// the anchor no longer resolves and placement degrades to the same center
-/// fallback (`None`) as a closed live anchor — no special-casing.
+/// If the focused stand-in is dismissed between the snapshot and the placement,
+/// the new window opens at its place, as with nothing there from the start.
 #[test]
 fn auto_placement_falls_back_when_the_anchored_stand_in_is_dismissed() {
     let mut f = Fixture::with_config(default_config());
@@ -1063,25 +1022,19 @@ fn auto_placement_falls_back_when_the_anchored_stand_in_is_dismissed() {
     origin_view(&mut f);
     let sid = f
         .state()
-        .insert_suspended_for_test(1, (500, 500), Size::from((200, 200)), "s", "S");
+        .insert_suspended_for_test(1, (860, 440), Size::from((200, 200)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
-    let anchor = f.state().focused_anchor_element();
-
     let id = f.add_client();
-    map_window(&mut f, id, "placing", (200, 200));
-    let placing = window_by_app_id(&mut f, "placing").unwrap();
+    let surface = begin_window(&mut f, id, "placing");
 
     // The stand-in vanishes before the new window's placement runs.
     f.state().dismiss_suspended(sid);
+    finish_window(&mut f, id, &surface, (200, 200));
 
-    let chrome = f
-        .state()
-        .element_chrome(&StageWindow::Client(placing.clone()));
-    assert!(
-        f.state()
-            .auto_placement_pos(&placing, anchor.as_ref(), Size::from((200, 200)), chrome)
-            .is_none(),
-        "a dismissed stand-in anchor falls back to center placement"
+    let placing = window_by_app_id(&mut f, "placing").unwrap();
+    assert_eq!(
+        f.state().stage.position_of_i32(&placing),
+        Some(Point::from((860, 440)))
     );
 }
 

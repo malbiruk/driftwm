@@ -5,11 +5,12 @@ use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{CanvasLoc, Chrome};
-use driftwm::layout::free_place::{free_distance, nearest_free_place};
+use driftwm::layout::auto_placement::neighbour_at;
 use driftwm::layout::snap::SnapRect;
 use driftwm::window_ext::WindowExt;
 
 use super::fence::frame_of;
+use super::fit::snap_rect_at;
 use super::{AUTO_PLACE_CLUSTER_THRESHOLD, DriftWm, StageWindow};
 
 impl DriftWm {
@@ -62,8 +63,9 @@ impl DriftWm {
     }
 
     /// Spawn pos for `window_placement = "center"`: center the visual frame on
-    /// the active output's align point. Also the seed cursor and auto placement
-    /// fall back to when they find no spot. Returns a content top-left.
+    /// the active output's align point, in the view a camera flight lands on. Also
+    /// where auto placement starts, and what cursor placement falls back to.
+    /// Returns a content top-left.
     pub(super) fn center_placement_pos(
         &self,
         size: Size<i32, Logical>,
@@ -77,7 +79,7 @@ impl DriftWm {
             // center, so the spawn doesn't visibly slide
             // to the edge. The align point takes the zoom
             // the navigate lands at while the canvas
-            // conversion keeps the current one: that makes
+            // conversion keeps the view's own: that makes
             // the two agree exactly when they already
             // match (the common case, and the only one
             // where no-pan is reachable — a zoom change
@@ -89,8 +91,7 @@ impl DriftWm {
             // A border is symmetric and cancels out of a
             // center; only the bar shifts it.
             let bar_f = chrome.bar as f64;
-            let cam = self.camera();
-            let z = self.zoom();
+            let (cam, z) = self.landing_view();
             CanvasLoc::rounded(Point::from((
                 cam.x + align.x / z,
                 cam.y + bar_f / 2.0 + align.y / z,
@@ -100,93 +101,87 @@ impl DriftWm {
         }
     }
 
-    /// Spawn pos for `window_placement = "auto"`: snap-place adjacent to the
-    /// cluster of [`Self::auto_anchor`]. Returns a content top-left — stepped in
-    /// from the frame `place_auto` picks, so it is the visual frame that snaps to
-    /// the neighbor. `None` without an anchor or when no slot fits.
+    /// Where `new_window` opens with `window_placement = "auto"` when something is
+    /// at `place`, its content top-left on an empty canvas: the element it opens
+    /// beside and a content top-left in that one's cluster, `None` when the cluster
+    /// has no room. `None` altogether when it opens alone.
     ///
-    /// `new_window` is excluded from anchor search and obstacle list. Without
-    /// the skip we'd anchor the new window against itself, since by the time
-    /// this runs `new_window` is already at the viewport center and front of
-    /// `focus_history`.
-    pub fn auto_placement_pos(
+    /// `focused` is the focus snapshotted at `new_toplevel` time, opened beside only
+    /// while enough of it is in view. `redirect` goes before it, unless the user has
+    /// left both the young window it comes from and the anchor it leads to.
+    pub(super) fn auto_placement(
         &self,
         new_window: &Window,
-        anchor: Option<&StageWindow>,
+        focused: Option<&StageWindow>,
+        redirect: Option<(StageWindow, Vec<Window>)>,
+        place: CanvasLoc,
         new_size: Size<i32, Logical>,
         chrome: Chrome,
-    ) -> Option<CanvasLoc> {
-        let anchor = self.auto_anchor(new_window, anchor)?;
-        self.place_adjacent_to(&anchor, new_window, new_size, chrome)
+    ) -> Option<(StageWindow, Option<CanvasLoc>)> {
+        let (camera, zoom) = self.landing_view();
+        let viewport = self.get_viewport_size().to_f64();
+        let view = SnapRect {
+            x_low: camera.x,
+            x_high: camera.x + viewport.w / zoom,
+            y_low: camera.y,
+            y_high: camera.y + viewport.h / zoom,
+        };
+        let frame = snap_rect_at(place, new_size, chrome.bar, chrome.border);
+        let (others, rects): (Vec<&StageWindow>, Vec<SnapRect>) = self
+            .stage
+            .windows()
+            .filter(|w| *w != new_window && !self.awaiting_placement(w))
+            .filter_map(|w| Some((w, self.snap_rect_for(w)?)))
+            .unzip();
+        let index_of = |w: &StageWindow| others.iter().position(|o| *o == w);
+
+        let gap = self.config.snap_gap;
+        let (beside, clusters) = neighbour_at(
+            &frame,
+            &rects,
+            focused
+                .filter(|f| {
+                    self.window_visible_at_least_at(*f, camera, zoom, AUTO_PLACE_CLUSTER_THRESHOLD)
+                })
+                .and_then(index_of),
+            &view,
+            gap + self.config.snap_distance / zoom,
+            gap,
+        )?;
+        let beside = self.placement_anchor(others[beside].clone());
+
+        // The place tells no side of a window that rests there, but the middle of
+        // the screen does: with `focus_placement` at an edge that is where the room
+        // is.
+        let middle = frame.middle();
+        let middle_taken = clusters
+            .iter()
+            .any(|&i| rects[i].distance_to(middle) == 0.0);
+        let toward = if middle_taken {
+            let center = self.usable_center_screen();
+            (camera.x + center.x / zoom, camera.y + center.y / zoom)
+        } else {
+            middle
+        };
+        let slot_beside = |anchor: &StageWindow, young: &[Window]| {
+            self.place_adjacent_to(anchor, new_window, new_size, chrome, toward, young)
+        };
+        let is_there = |w: &StageWindow| index_of(w).is_some_and(|i| clusters.contains(&i));
+        let redirect =
+            redirect.filter(|(anchor, _)| is_there(anchor) || focused.is_some_and(is_there));
+        let redirected_slot = redirect
+            .as_ref()
+            .and_then(|(anchor, young)| slot_beside(anchor, young));
+        let slot = redirected_slot.or_else(|| slot_beside(&beside, &[]));
+        Some((redirect.map_or(beside, |(anchor, _)| anchor), slot))
     }
 
-    /// The element `new_window` opens beside with `window_placement = "auto"`.
-    ///
-    /// `anchor` is the focus snapshotted at `new_toplevel` time, used while it
-    /// is *usable* — an eligible canvas element, visible enough that the user is
-    /// plausibly working on its cluster. When it isn't (panned away, on another
-    /// output, widget/pinned/fullscreen, or gone) the nearest element in view
-    /// stands in for it, so a new window still joins what you are looking at.
-    /// `None` when the user deliberately cleared focus by clicking empty canvas
-    /// or when nothing in view qualifies.
-    pub(super) fn auto_anchor(
-        &self,
-        new_window: &Window,
-        anchor: Option<&StageWindow>,
-    ) -> Option<StageWindow> {
-        if let Some(focused) = anchor.filter(|a| self.usable_auto_anchor(a)) {
-            return Some(focused.clone());
-        }
-
-        // Clicking empty canvas is a deliberate blank slate: honor it and let
-        // the caller center. Any other unusable anchor falls back to view.
-        if self.suppress_auto_anchor {
-            return None;
-        }
-
-        self.nearest_auto_anchor(new_window)
-    }
-
-    /// Whether the focus snapshot `anchor` can anchor an auto placement: an
-    /// eligible canvas element, visible enough that the user is plausibly
+    /// Whether the `anchor` a young window recorded can anchor its app's next
+    /// window: an eligible canvas element, visible enough that the user is plausibly
     /// working on its cluster.
     pub(super) fn usable_auto_anchor(&self, anchor: &StageWindow) -> bool {
         self.is_canvas_window(anchor)
             && self.window_visible_at_least(anchor, AUTO_PLACE_CLUSTER_THRESHOLD)
-    }
-
-    /// The element auto placement anchors to when the focus snapshot can't
-    /// serve: the one nearest the viewport center among sufficiently visible
-    /// canvas elements, suspended stand-ins included.
-    fn nearest_auto_anchor(&self, placing: &Window) -> Option<StageWindow> {
-        let origin = self.viewport_center_canvas();
-        self.stage
-            .windows()
-            // Bottom→top reversed: `min_by` keeps the first minimum, so the
-            // top-most of overlapping elements wins ties — the one the user
-            // is looking at.
-            .rev()
-            .filter(|w| {
-                // `placing` is already on the stage at the viewport center, so
-                // without this skip it scores distance 0 and anchors itself;
-                // `place_adjacent_to` then skips it while building rects, finds
-                // no anchor, and the fallback silently no-ops.
-                *w != placing
-                    && self.is_canvas_window(*w)
-                    && !self.awaiting_placement(w)
-                    && self.window_visible_at_least(*w, AUTO_PLACE_CLUSTER_THRESHOLD)
-            })
-            .map(|w| {
-                // Deliberately without `CenterNearest`'s closest-== origin
-                // substitution (it exists there for a direction vector): using
-                // it here would score an element spanning the center by its
-                // distant center point, losing to a small one at the edge.
-                let closest = self.element_closest_point(origin, w);
-                let dist_sq = (closest.x - origin.x).powi(2) + (closest.y - origin.y).powi(2);
-                (w, dist_sq)
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(w, _)| self.placement_anchor(w.clone()))
     }
 
     /// True while `w` is still parked on the viewport-center seed `new_toplevel`
@@ -200,36 +195,18 @@ impl DriftWm {
     }
 
     /// Geometry-only placement of `placing` (content sized `new_size`, wearing
-    /// `chrome`) adjacent to `anchor`'s snap cluster — a live window or a
-    /// focused suspended stand-in — treating every other mapped window as an
-    /// obstacle. Returns the content top-left in canvas coords, or `None` when
+    /// `chrome`) adjacent to `anchor`'s snap cluster, a live window or a stand-in,
+    /// on the side toward the canvas point `toward`. Other windows are obstacles
+    /// (widgets aside), and those in `young` are never anchors on the way through
+    /// the cluster. Returns the content top-left in canvas coords, or `None` when
     /// `anchor` is ineligible or no slot fits.
-    pub fn place_adjacent_to(
+    fn place_adjacent_to(
         &self,
         anchor: &StageWindow,
         placing: &Window,
         new_size: Size<i32, Logical>,
         chrome: Chrome,
-    ) -> Option<CanvasLoc> {
-        self.place_adjacent(
-            anchor,
-            placing,
-            new_size,
-            chrome,
-            |_| true,
-            |pos| self.slot_fits(pos, new_size, chrome),
-        )
-    }
-
-    /// [`Self::place_adjacent_to`] on an anchor `placing` was redirected to:
-    /// `young` stay obstacles but are never anchors on the way through the
-    /// anchor's cluster.
-    pub(super) fn place_adjacent_past(
-        &self,
-        anchor: &StageWindow,
-        placing: &Window,
-        new_size: Size<i32, Logical>,
-        chrome: Chrome,
+        toward: (f64, f64),
         young: &[Window],
     ) -> Option<CanvasLoc> {
         self.place_adjacent(
@@ -237,6 +214,7 @@ impl DriftWm {
             placing,
             new_size,
             chrome,
+            toward,
             |w| !young.iter().any(|y| w == y),
             |pos| self.slot_fits(pos, new_size, chrome),
         )
@@ -256,11 +234,13 @@ impl DriftWm {
         let inside = self.stage.position_of(window).is_some_and(|loc| {
             self.frame_fits(loc, frame_of(chrome, super::configured_window_size(window)))
         });
+        let center = self.viewport_center_canvas();
         self.place_adjacent(
             anchor,
             window,
             new_size,
             chrome,
+            (center.x, center.y),
             StageWindow::takes_part_in_snapping,
             |pos| !inside || self.slot_fits(pos, new_size, chrome),
         )
@@ -269,12 +249,14 @@ impl DriftWm {
     /// Elements that `can_anchor` refuses block like any other but are never
     /// anchors; `anchor` itself always is one, or the search would have nowhere
     /// to start.
+    #[allow(clippy::too_many_arguments)]
     fn place_adjacent(
         &self,
         anchor: &StageWindow,
         placing: &Window,
         new_size: Size<i32, Logical>,
         chrome: Chrome,
+        toward: (f64, f64),
         can_anchor: impl Fn(&StageWindow) -> bool,
         fits: impl Fn((f64, f64)) -> bool,
     ) -> Option<CanvasLoc> {
@@ -326,18 +308,13 @@ impl DriftWm {
         let frame = chrome.frame_size(new_size);
         let (new_w_f, new_h_f) = (frame.w as f64, frame.h as f64);
 
-        let camera = self.camera();
-        let zoom = self.zoom();
-        let vc_screen = self.usable_center_screen();
-        let vc = (camera.x + vc_screen.x / zoom, camera.y + vc_screen.y / zoom);
-
         let pos = driftwm::layout::auto_placement::place_auto_within(
             &rects,
             anchor_idx,
             &eligible,
             new_w_f,
             new_h_f,
-            vc,
+            toward,
             self.config.snap_gap,
             fits,
         )?;
@@ -352,38 +329,6 @@ impl DriftWm {
     fn slot_fits(&self, pos: (f64, f64), size: Size<i32, Logical>, chrome: Chrome) -> bool {
         let loc = chrome.content_loc(CanvasLoc::rounded(Point::from(pos)));
         self.frame_fits(loc, frame_of(chrome, size))
-    }
-
-    /// The content top-left nearest to `seed` where the new window `placing`,
-    /// of `frame` as [`frame_of`] gives it, covers no other window or stand-in,
-    /// and is in no group if it had to move there. `None` when the fence leaves
-    /// no such place.
-    pub(super) fn free_place_near(
-        &self,
-        seed: CanvasLoc,
-        placing: &Window,
-        frame: Rectangle<f64, Logical>,
-    ) -> Option<CanvasLoc> {
-        let in_the_way: Vec<SnapRect> = self
-            .stage
-            .windows()
-            .filter(|w| *w != placing && !self.awaiting_placement(w))
-            .filter_map(|w| self.snap_rect_for(w))
-            .collect();
-        let bounds = self.fence_bounds().map(|fence| SnapRect {
-            x_low: fence.left,
-            x_high: fence.left.max(fence.right - frame.size.w),
-            y_low: fence.top,
-            y_high: fence.top.max(fence.bottom - frame.size.h),
-        });
-        let place = nearest_free_place(
-            &in_the_way,
-            frame.size.into(),
-            (seed.to_f64() + frame.loc).into(),
-            free_distance(self.config.snap_gap),
-            bounds,
-        )?;
-        Some(CanvasLoc::rounded(Point::from(place) - frame.loc))
     }
 
     /// Placement for a new window that would otherwise land on top of a
@@ -405,7 +350,7 @@ impl DriftWm {
         let fs = self.stage.fullscreen_on(&output.name())?;
 
         // Anchor rect = the fullscreen window's canvas home, reconstructed as a
-        // frame rect (borders + SSD bar) exactly like `auto_placement_pos`.
+        // frame rect (borders + SSD bar) exactly like `place_adjacent`.
         let fs_bw = fs
             .window
             .wl_surface()

@@ -616,24 +616,19 @@ fn an_auto_spawn_rounds_the_slot_beside_its_anchor() {
     let placed_beside = |anchor_at: (i32, i32), camera: (f64, f64)| {
         let mut f = Fixture::with_config(config("[snap]\ngap = 12.5\n"));
         f.add_output(1, (1920, 1080));
-        let (_, _, anchor) = window_at(&mut f, "anchor", (400, 301), anchor_at);
-        let (_, _, placing) = window_at(&mut f, "placing", (200, 200), (5000, 5000));
+        window_at(&mut f, "anchor", (400, 301), anchor_at);
         park_view(&mut f, camera.into(), 1.0);
-        let serial = SERIAL_COUNTER.next_serial();
-        f.state().raise_and_focus(&anchor, serial);
-        let snapshot = f.state().focused_anchor_element();
-        let chrome = f
-            .state()
-            .element_chrome(&crate::state::StageWindow::Client(placing.clone()));
-        f.state()
-            .auto_placement_pos(&placing, snapshot.as_ref(), Size::from((200, 200)), chrome)
+        let id = f.add_client();
+        map_window(&mut f, id, "new", (200, 200));
+        let new = window_by_app_id(&mut f, "new").unwrap();
+        window_position(&mut f, &new)
     };
     assert_eq!(
         [
-            placed_beside((100, 200), (0.0, 0.0)),
-            placed_beside((-700, -400), (-1000.0, -600.0))
+            placed_beside((100, 200), (-330.0, -190.0)),
+            placed_beside((-700, -400), (-1130.0, -790.0))
         ],
-        [Some(canvas_at(513, 251)), Some(canvas_at(-288, -350))]
+        [at(513, 251), at(-288, -350)]
     );
 }
 

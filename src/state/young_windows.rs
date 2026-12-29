@@ -62,7 +62,8 @@ struct YoungWindow {
     /// Placed while its app had no real window: the app's next windows anchor
     /// on [`Self::anchor`] instead of on it.
     leads: bool,
-    /// Its own focus snapshot from map time, or the one a redirect gave it.
+    /// What it was put beside, the anchor a redirect gave it, or its focus
+    /// snapshot from map time.
     anchor: Option<StageWindow>,
     slot: Option<AdoptedSlot>,
 }
@@ -133,8 +134,9 @@ impl DriftWm {
         }
     }
 
-    /// Start `window`'s youth at its first placement. `anchor` is its focus
-    /// snapshot; an adopter has a stand-in's slot instead and redirects nobody.
+    /// Start `window`'s youth at its first placement. `anchor` is where its app's
+    /// next windows go; an adopter has a stand-in's slot instead and redirects
+    /// nobody.
     pub(super) fn record_young_window(
         &mut self,
         window: &Window,

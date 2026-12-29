@@ -644,10 +644,10 @@ fn identical_windows_on_a_canvas_with_no_free_spot_left_still_open_inside() {
     }
 }
 
-/// The middle of the view lies on a window near the bottom edge: the nearest
-/// place would be below it, outside.
+/// The middle of the view lies on a window near the bottom edge, below its own
+/// middle: the new one would go below it, outside.
 #[test]
-fn on_a_canvas_with_a_border_the_free_place_is_inside() {
+fn on_a_canvas_with_a_border_the_slot_beside_the_window_there_is_inside() {
     let mut f = fixture(CHROME);
     let a = window_at(&mut f, "a", (400, 300), (0, 1100));
     park_view(&mut f, pt(-760.0, 760.0), 1.0);
@@ -659,15 +659,16 @@ fn on_a_canvas_with_a_border_the_free_place_is_inside() {
     let new = window_by_app_id(&mut f, "ssd").unwrap();
 
     let (a, new) = (window_frame(&mut f, &a), window_frame(&mut f, &new));
-    assert_eq!(
-        (new.x_low, new.y_high + 2.0 * f.state().config.snap_gap),
-        (a.x_low, a.y_low),
-        "above it, twice the gap away: {a:?}, {new:?}"
+    assert!(inside(&new), "{new:?}");
+    let gap = f.state().config.snap_gap;
+    assert!(
+        !new.overlaps(&a) && driftwm::layout::cluster::adjacent_side(&a, &new, gap).is_some(),
+        "beside it: {a:?}, {new:?}"
     );
 }
 
 /// `a` has no room above, below and to its left on the canvas, and `b` to its
-/// right. The free place is to the right of `b`.
+/// right.
 #[test]
 fn on_a_canvas_with_a_border_a_window_with_no_slot_opens_on_top_inside() {
     let mut f = Fixture::with_config(config("[canvas]\nsize = [1400, 500]\n"));

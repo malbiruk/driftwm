@@ -41,7 +41,8 @@ use super::young_windows::note_arrival;
 #[derive(Debug, Default)]
 pub struct MapPending {
     /// The focus at `new_toplevel` time — the live window or stand-in the user
-    /// was working with — which auto placement docks beside. `None` when nothing
+    /// was working with — which auto placement docks beside if its cluster is
+    /// where the window would open. `None` when nothing
     /// was focused (e.g. empty canvas was clicked) or once the anchor's surface
     /// has died, unless it was a young window leading its app, which leaves its
     /// own anchor here instead.
@@ -88,6 +89,10 @@ struct CanvasSpawn {
     at_cursor: bool,
     /// Tucked beside a fullscreen window's saved home, off its viewport.
     behind_fullscreen: bool,
+    /// Where its app's next windows anchor while it is young and leads the app: a
+    /// redirect's anchor, else what auto placement put it beside (`None` if it
+    /// opened alone), else the focus snapshot.
+    young_anchor: Option<StageWindow>,
 }
 
 impl DriftWm {
@@ -264,21 +269,14 @@ impl DriftWm {
                 self.end_fullscreen_for_dialog(&output, may_focus);
                 ended_fullscreen = Some(output);
             }
-            let redirect = self.redirected_anchor(window, pending.anchor.as_ref());
             let spawn = self.canvas_spawn(
                 window,
                 applied.as_ref(),
                 in_front_of,
                 pending.anchor.as_ref(),
-                redirect.as_ref(),
                 geo.size,
                 chrome,
             );
-            // Its youth records the anchor it was redirected to: if it leads
-            // too, its app's next windows land the same way.
-            if let Some((anchor, _)) = redirect {
-                pending.anchor = Some(anchor);
-            }
             // Background-placed windows never activate: keep the
             // fullscreen window focused and on top. Activation rides
             // the batched configure below instead of a standalone hint.
@@ -420,8 +418,8 @@ impl DriftWm {
 
                 self.apply_queued_geometry_request(root, navigates);
             }
-            if matches!(placement, Placement::Canvas(_)) {
-                self.record_young_window(window, root, pending.anchor.take(), false);
+            if let Placement::Canvas(spawn) = &placement {
+                self.record_young_window(window, root, spawn.young_anchor.clone(), false);
             }
             if let Some(sid) = in_front_of {
                 if !may_focus {
@@ -560,25 +558,25 @@ impl DriftWm {
 
     /// Where the canvas arm spawns a window: its rule `position`, else centered
     /// on its parent or on the stand-in it opens `in_front_of`, else beside a
-    /// fullscreen window it would land on, else at the cursor, auto-placed, or
-    /// the center seed (per `window_placement`) — only these last three cascaded
-    /// off any window already there. Auto placement tries the `redirect` anchor
-    /// first, past the young windows it carries, and falls back to `anchor`.
-    /// With no element to go beside, it takes the free place nearest to the
-    /// center seed.
-    #[allow(clippy::too_many_arguments)]
+    /// fullscreen window it would land on, else at the cursor or the center spot
+    /// (per `window_placement`), cascaded off any window already there. Auto
+    /// placement goes beside what is at the center spot instead, and cascades only
+    /// when that has no room, or for a widget.
     fn canvas_spawn(
         &self,
         window: &Window,
         rule: Option<&AppliedWindowRule>,
         in_front_of: Option<SuspendedId>,
         anchor: Option<&StageWindow>,
-        redirect: Option<&(StageWindow, Vec<Window>)>,
         size: Size<i32, Logical>,
         chrome: Chrome,
     ) -> CanvasSpawn {
         let mut at_cursor = false;
         let mut behind_fullscreen = false;
+        let redirect = self.redirected_anchor(window, anchor);
+        // If a redirected window leads too, its app's next windows land the same
+        // way.
+        let mut young_anchor = redirect.as_ref().map(|(to, _)| to).or(anchor).cloned();
         let frame = frame_of(chrome, size);
         let pos = if let Some(rule) = rule
             && let Some((x, y)) = rule.position
@@ -620,64 +618,48 @@ impl DriftWm {
             } else {
                 pos
             }
+        } else if let Some(pos) = self.fullscreen_background_pos(window, size, chrome) {
+            // Fullscreen takes precedence over `window_placement`: a new window
+            // must never land on top of a fullscreen window on its own output.
+            // It sits at that window's saved home, which a cascade would only
+            // fight.
+            behind_fullscreen = true;
+            self.fenced_new(pos, frame)
         } else {
-            // Fullscreen takes precedence over the auto/cursor/
-            // center placement handled here: a new window must
-            // never land on top of a fullscreen window on its own
-            // output.
-            let bg_pos = self.fullscreen_background_pos(window, size, chrome);
-            behind_fullscreen = bg_pos.is_some();
-            let cursor_pos = if bg_pos.is_none()
-                && matches!(self.config.window_placement, WindowPlacement::Cursor)
-            {
+            let cursor_pos = if matches!(self.config.window_placement, WindowPlacement::Cursor) {
                 self.cursor_placement_pos(size, chrome)
             } else {
                 None
             };
             at_cursor = cursor_pos.is_some();
-            let auto_pos = if bg_pos.is_none()
-                && cursor_pos.is_none()
-                && matches!(self.config.window_placement, WindowPlacement::Auto)
-            {
-                redirect
-                    .and_then(|(to, young)| {
-                        self.place_adjacent_past(to, window, size, chrome, young)
-                    })
-                    .or_else(|| self.auto_placement_pos(window, anchor, size, chrome))
+            // Inside before anything looks for what is there, and before the
+            // cascade, which walks only through spots inside: fenced after it
+            // instead, a place far out would land on the window the last one like
+            // it was pulled in onto.
+            let place = self.fenced_new(
+                cursor_pos.unwrap_or_else(|| self.center_placement_pos(size, chrome)),
+                frame,
+            );
+            let mut alone = false;
+            let mut slot = None;
+            if matches!(self.config.window_placement, WindowPlacement::Auto) {
+                let found = self.auto_placement(window, anchor, redirect, place, size, chrome);
+                alone = found.is_none();
+                (young_anchor, slot) = found.map_or((None, None), |(to, slot)| (Some(to), slot));
+            }
+            // Widgets are in nobody's way, so only the cascade keeps two of them
+            // apart.
+            if alone && rule.is_none_or(|r| !r.is_widget()) {
+                place
             } else {
-                None
-            };
-            let placed = bg_pos
-                .or(cursor_pos)
-                .or(auto_pos)
-                .unwrap_or_else(|| self.center_placement_pos(size, chrome));
-            // Inside before the cascade, which walks only through spots inside:
-            // fenced after it instead, a seed far out would land on the window
-            // the last one like it was pulled in onto.
-            let placed = self.fenced_new(placed, frame);
-            if behind_fullscreen {
-                // Already anchored to the fullscreen window's
-                // saved home; cascade would only fight that.
-                placed
-            } else if matches!(self.config.window_placement, WindowPlacement::Auto)
-                // Beside a group with no slot left it opens on top instead, so
-                // that a close goes back to that group.
-                && redirect.is_none()
-                && self.auto_anchor(window, anchor).is_none()
-                // Widgets are in nobody's way, so only the cascade keeps two
-                // of them apart.
-                && rule.is_none_or(|r| !r.is_widget())
-                && let Some(free) = self.free_place_near(placed, window, frame)
-            {
-                free
-            } else {
-                self.cascade_position(placed, window, frame)
+                slot.unwrap_or_else(|| self.cascade_position(place, window, frame))
             }
         };
         CanvasSpawn {
             pos,
             at_cursor,
             behind_fullscreen,
+            young_anchor,
         }
     }
 }

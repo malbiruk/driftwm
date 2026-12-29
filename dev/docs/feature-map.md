@@ -420,17 +420,18 @@ printf '[canvas]\nsize = "windows"\n' | conf; sleep 1; state .canvas
 
 ### Where a new window opens
 
-Beside the focused window, or as `window_placement` says
+In the middle of the view, beside a window that is there, or as `window_placement` says
 ([Where a new window opens](../../docs/windows.md#where-a-new-window-opens)).
 
 ```sh
 fresh </dev/null; win a; win b; wins; view
 fresh </dev/null; win a; inp goto 960 1000 , click left; win b; wins; view
+fresh </dev/null; win a; $R msg move -800 -400; cam 0 0; $R msg zoom 0.5; sleep 1; win b; wins; view
 printf 'window_placement = "cursor"\n' | fresh; inp goto 700 600; win a; wins; view
 ```
 
-- **Proof:** `b` is 537 from `a`, 12 pixels between them, focused, with the view on it. After a click on the empty canvas `b` has the x of `a` and is 549 below it, focused, with the view on it. With `cursor` the middle of `a` is at -260, -59 and the view stays at 0, 0.
-- **Checked by:** `auto_placement.rs`, `free_place.rs`, `canvas_fence.rs`, `window_opening.rs`, `test_window_rules.py`.
+- **Proof:** `b` is 537 from `a`, 12 pixels between them, focused, with the view on it. After a click on the empty canvas it is the same. Zoomed out, with `a` in view but away from the middle, `b` is at 0, 0, not beside `a`, and the view stays. With `cursor` the middle of `a` is at -260, -59 and the view stays at 0, 0.
+- **Checked by:** `auto_placement.rs`, `canvas_fence.rs`, `window_opening.rs`, `test_window_rules.py`.
 
 ### Focus by click and by pointer
 

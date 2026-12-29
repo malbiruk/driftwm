@@ -5969,8 +5969,9 @@ fn fly_far_away(f: &mut Fixture) {
 }
 
 /// The view goes to a window that opens in a flight, unless its rule or the
-/// placement at the pointer leaves the view alone. For one that opens straight
-/// into fullscreen the same holds when the fullscreen ends.
+/// placement at the pointer leaves the view alone. One left alone by its rule opens
+/// where the flight lands. For one that opens straight into fullscreen the same
+/// holds when the fullscreen ends.
 #[test]
 fn after_a_window_opened_into_fullscreen_in_a_flight_the_view_is_as_without_it() {
     let far_rule = "[[window_rules]]\napp_id = \"fs\"\nposition = [-4000, 0]\n";
@@ -5980,7 +5981,7 @@ fn after_a_window_opened_into_fullscreen_in_a_flight_the_view_is_as_without_it()
         ("", (800, 600), true),
         ("", (1, 1), true),
         (far_rule, (800, 600), true),
-        (unfocused_rule, (800, 600), false),
+        (unfocused_rule, (800, 600), true),
         (at_the_pointer, (800, 600), false),
     ] {
         let scene = || {

@@ -27,8 +27,9 @@ What happens at the next start with the windows that were open. They need a .des
 
 Stand-ins made with `Mod+Shift+Q` or `suspend_on_close` always come back, whatever this
 setting says. Those of windows that were open stay away once it is `false`. Widgets and
-dialogs never come back. The window that had the focus has it again, and
-the first new window opens beside it, if it is in view.
+dialogs never come back. The window that had the focus has it again, if it is in view. The
+first new window opens beside it, if its group is
+[where new windows open](windows.md#where-a-new-window-opens).
 
 This app doesn't come back:
 

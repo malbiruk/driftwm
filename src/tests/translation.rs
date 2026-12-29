@@ -712,7 +712,9 @@ fn observe_reply(
     }
 }
 
-/// Map a client window `app_id` of `size` and move it to `at` from the origin.
+/// Map a client window `app_id` of `size` and move it to `at` from the origin. The
+/// view stays: gone to where the window opened, it would be up to a pixel further
+/// for every odd size, and the next window would open there.
 fn window_at(
     f: &mut Fixture,
     o: Origin,
@@ -720,8 +722,10 @@ fn window_at(
     size: (u16, u16),
     at: (i32, i32),
 ) -> (ClientId, WlSurface, Window) {
+    let view = (f.state().camera(), f.state().zoom());
     let id = f.add_client();
     let surface = map_window(f, id, app_id, size);
+    park_view(f, view.0, view.1);
     // The map answered these.
     f.client(id).window(&surface).recent_configures().count();
     let window = window_by_app_id(f, app_id).unwrap();

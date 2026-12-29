@@ -126,32 +126,16 @@ impl DriftWm {
             return;
         }
         self.set_focus_intent(target.map(FocusIntent::Surface));
-        // Unconditional, `None` included: only `clear_focus_to_empty_canvas` means
-        // "blank slate" — a flag surviving an incidental clear would silently kill
-        // the fallback for the rest of the session.
-        self.suppress_auto_anchor = false;
         // An explicit window focus supersedes any on-demand layer focus.
         self.on_demand_layer = None;
         self.update_keyboard_focus(serial);
     }
 
-    /// Clear focus because the user clicked bare canvas — a deliberate blank
-    /// slate, distinct from the incidental focus loss `set_window_focus(None)`
-    /// also expresses. A named entry point keeps the two from re-merging:
-    /// without it, a dying surface or closing window would read as "nothing
-    /// anchored".
-    pub fn clear_focus_to_empty_canvas(&mut self, serial: smithay::utils::Serial) {
-        self.set_window_focus(None, serial);
-        // After, not before: the setter clears the flag.
-        self.suppress_auto_anchor = true;
-    }
-
-    /// [`Self::clear_focus_to_empty_canvas`] for a click on a wallpaper,
-    /// which counts as empty canvas: an on-demand claim the wallpaper holds
-    /// stays, so it sees no keyboard leave between two clicks.
+    /// Clear focus for a click on a wallpaper, which counts as empty canvas: unlike
+    /// with `set_window_focus(None)`, an on-demand claim the wallpaper holds stays,
+    /// so it sees no keyboard leave between two clicks.
     pub fn clear_window_focus_to_empty_canvas(&mut self, serial: smithay::utils::Serial) {
         self.set_focus_intent(None);
-        self.suppress_auto_anchor = true;
         self.update_keyboard_focus(serial);
     }
 
@@ -162,7 +146,6 @@ impl DriftWm {
     /// behavior.
     pub fn set_suspended_focus(&mut self, id: SuspendedId, serial: smithay::utils::Serial) {
         self.set_focus_intent(Some(FocusIntent::Suspended(id)));
-        self.suppress_auto_anchor = false;
         self.on_demand_layer = None;
         self.update_keyboard_focus(serial);
     }

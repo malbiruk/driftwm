@@ -125,7 +125,7 @@ fn a_dialog_opens_unfocused_when_nothing_is_focused() {
     let parent = map_window(&mut f, id, "parent", PARENT_SIZE);
     let parent_toplevel = toplevel_of(&mut f, id, &parent);
     let serial = SERIAL_COUNTER.next_serial();
-    f.state().clear_focus_to_empty_canvas(serial);
+    f.state().set_window_focus(None, serial);
     f.state().with_output_state(|os| os.camera_target = None);
 
     map_child(&mut f, id, "dialog", Some(&parent_toplevel));

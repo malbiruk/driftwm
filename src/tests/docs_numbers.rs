@@ -284,7 +284,7 @@ fn rows() -> Vec<Row> {
         ),
         pin(
             "docs/windows.md",
-            "less than a third of the focused window",
+            "at least a third of it is in view",
             AUTO_PLACE_CLUSTER_THRESHOLD,
             0.33,
         ),
