@@ -74,6 +74,7 @@ mod fill_output;
 mod fit_close;
 mod focus_center;
 mod focus_nearest;
+mod focus_on_request;
 mod focus_placement;
 mod focus_timing;
 mod foreign_toplevel;

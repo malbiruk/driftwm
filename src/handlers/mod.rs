@@ -361,6 +361,17 @@ fn prune_activation_tokens(state: &mut XdgActivationState) {
     }
 }
 
+impl DriftWm {
+    fn hide_launch_cursor(&mut self) {
+        // Wait is the launch cursor's shape. Any other status belongs to a
+        // client, a grab or a decoration hover.
+        if self.cursor.cursor_status == CursorImageStatus::Named(CursorIcon::Wait) {
+            self.cursor.cursor_status = CursorImageStatus::default_named();
+            self.mark_all_dirty();
+        }
+    }
+}
+
 impl XdgActivationHandler for DriftWm {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.xdg_activation_state
@@ -462,17 +473,26 @@ impl XdgActivationHandler for DriftWm {
             // The token answered a click on an already-open window: nothing is starting.
             if self.cursor.exec_cursor_deadline.take().is_some() {
                 self.cursor.exec_cursor_show_at = None;
-                // Wait is the launch cursor's shape. Any other status belongs to
-                // a client, a grab or a decoration hover.
-                if self.cursor.cursor_status == CursorImageStatus::Named(CursorIcon::Wait) {
-                    self.cursor.cursor_status = CursorImageStatus::default_named();
-                    self.mark_all_dirty();
-                }
+                self.hide_launch_cursor();
             }
             // By the client that made the token, not by the surface it names:
             // some apps name none.
             let own_request = token_data.client_id.is_some()
                 && token_data.client_id == surface.client().map(|client| client.id());
+            if own_request
+                && driftwm::config::applied_rule(&surface)
+                    .is_some_and(|rule| rule.focus_on_request == Some(false))
+            {
+                tracing::debug!(
+                    "{:?} asked for the focus for its own window, which a window rule refuses: not followed",
+                    window.app_id_or_class()
+                );
+                // A token that names a surface has lost its deadline above, so
+                // nothing else would take a shown one away.
+                self.hide_launch_cursor();
+                self.xdg_activation_state.remove_token(&token);
+                return;
+            }
             if own_request && crate::state::just_arrived(&window) {
                 tracing::debug!(
                     "{:?} asked for the focus for its own window, which has just arrived: not followed",

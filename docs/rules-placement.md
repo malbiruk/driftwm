@@ -49,7 +49,7 @@ touchscreen. It doesn't count for `size`, maximize, fullscreen, `driftwm msg res
 
 ## Focus and fullscreen
 
-<!-- settings: window_rules.fullscreen, window_rules.focus_on_open -->
+<!-- settings: window_rules.fullscreen, window_rules.focus_on_open, window_rules.focus_on_request -->
 
 In each `[[window_rules]]` entry:
 
@@ -61,7 +61,31 @@ In each `[[window_rules]]` entry:
 
 `false` opens it without the focus, and the view stays. A dialog takes the focus only when its parent window has it (default: true).
 
+### `focus_on_request`
+
+`false` refuses the focus when the app itself asks for it. A window list, `driftwm msg focus`, `Alt+Tab` and requests of other programs still work (default: true).
+
 <!-- /settings -->
+
+This stops an app that keeps calling the focus and the view to its window:
+
+```toml
+[[window_rules]]
+app_id           = "my-browser"
+focus_on_request = false
+```
+
+New windows of the app still take the focus. `focus_on_open = false` keeps them from it. A window
+that the app itself maximizes or makes fullscreen takes the focus even with both rules.
+
+driftwm doesn't see why an app asks, so with this rule it also refuses some requests that began
+with a click or a key of yours:
+
+- one window of the app should bring up another one that is already open, such as its settings
+- the app is started again from a key, and should only show the window it has
+- a click on a notification or a tray icon, if the app doesn't use the token that comes with the
+  click and asks by itself. X11 apps always ask by themselves, and for their windows a request of
+  another X11 program is refused too.
 
 ## Choosing the monitor
 

@@ -14,6 +14,7 @@ fn bare_rule(app_id: Option<&str>, title: Option<&str>) -> WindowRule {
         size: None,
         fullscreen: None,
         focus_on_open: None,
+        focus_on_request: None,
         snap: None,
         resize_on_border: None,
         widget: None,
@@ -1409,7 +1410,8 @@ fn resolved(lines: &[&str], nested: bool) -> AppliedWindowRule {
 #[test]
 fn a_later_false_turns_a_key_off_and_a_later_true_turns_it_on() {
     type Read = fn(&AppliedWindowRule) -> bool;
-    let keys: [(&str, Read); 8] = [
+    let keys: [(&str, Read); 9] = [
+        ("focus_on_request", |r| r.focus_on_request == Some(true)),
         ("pinned_to_screen", |r| {
             r.pinned_to_screen == PinnedToScreen::Middle
         }),

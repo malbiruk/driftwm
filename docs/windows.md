@@ -60,7 +60,8 @@ An app can ask for the focus for one of its windows, and the view goes to a wind
 fully on the screen. With several monitors it is the
 [view that has to move the least](several-monitors.md#when-an-app-asks-for-the-focus). For 10
 seconds after a window opened or took the place of a stand-in, its own app can't do that. A
-notification, a launcher or another app still can.
+notification, a launcher or another app still can. With the window rule
+[`focus_on_request = false`](rules-placement.md#focus_on_request) its own app never can.
 
 A border can show which window has the focus, see [Look of windows](appearance.md#borders).
 

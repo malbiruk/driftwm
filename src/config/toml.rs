@@ -415,6 +415,8 @@ pub(super) struct WindowRuleFile {
     /// `false` — don't focus or navigate the camera to this window when it
     /// first maps. Omit to keep the default focus-on-map behavior.
     pub focus_on_open: Option<bool>,
+    /// `false` — don't follow the app's own requests for the focus.
+    pub focus_on_request: Option<bool>,
     /// `false` — take no part in snapping: the window does not snap to its
     /// neighbours while dragged or resized, and they do not snap to it.
     pub snap: Option<bool>,

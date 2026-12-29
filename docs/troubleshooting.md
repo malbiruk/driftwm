@@ -69,6 +69,12 @@ It may let clicks through to what is behind it. `driftwm msg --json state` then 
 `"click_through":true` for it, and `driftwm msg click-through off --id 5` with its `id` ends that. See
 [Letting clicks through](windows.md#letting-clicks-through).
 
+### An app keeps taking the focus
+
+The view jumps to its window while you work in another one. The window rule
+[`focus_on_request = false`](rules-placement.md#focus-and-fullscreen) refuses the app's requests.
+It counts for windows that open after it is saved.
+
 ### An app doesn't come back after a restart
 
 It has no `.desktop` file that fits, see

@@ -1109,6 +1109,8 @@ pub struct WindowRule {
     /// `Some(false)` maps the window without focusing it or moving the camera
     /// to it. `None` keeps the default focus-on-map behavior.
     pub focus_on_open: Option<bool>,
+    /// `Some(false)` refuses the focus when the window's own app asks for it.
+    pub focus_on_request: Option<bool>,
     /// `Some(false)` takes the window out of snapping: it does not snap to its
     /// neighbours while dragged or resized, and they do not snap to it.
     pub snap: Option<bool>,
@@ -1192,6 +1194,7 @@ impl WindowRule {
 pub struct AppliedWindowRule {
     pub fullscreen: Option<bool>,
     pub focus_on_open: Option<bool>,
+    pub focus_on_request: Option<bool>,
     pub snap: Option<bool>,
     pub resize_on_border: Option<bool>,
     pub widget: Option<WidgetKind>,
@@ -1245,6 +1248,7 @@ impl AppliedWindowRule {
             size,
             fullscreen,
             focus_on_open,
+            focus_on_request,
             snap,
             resize_on_border,
             widget,
@@ -1284,6 +1288,9 @@ impl AppliedWindowRule {
         }
         if let Some(f) = focus_on_open {
             self.focus_on_open = Some(*f);
+        }
+        if let Some(f) = focus_on_request {
+            self.focus_on_request = Some(*f);
         }
         if let Some(s) = snap {
             self.snap = Some(*s);

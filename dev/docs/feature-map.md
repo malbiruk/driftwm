@@ -950,6 +950,20 @@ win r1; wins; $R sh 'setsid -f foot -T quiet >/dev/null 2>&1'; sleep 1.5; wins; 
 - **Proof:** `r1` is at 200, 100 with 600x400 and keeps the focus. `fs` is fullscreen on `Virtual-2`.
 - **Checked by:** `window_rules.rs`, `window_rules_test.rs`, `window_opening.rs`, `test_window_rules.py`.
 
+### Rule that refuses an app's requests for the focus
+
+`focus_on_request` ([Focus and fullscreen](../../docs/rules-placement.md#focus-and-fullscreen)).
+
+```sh
+printf '[[window_rules]]\napp_id = "kitty"\nfocus_on_request = false\n' | fresh
+$R sh 'setsid -f kitty -o allow_remote_control=yes --listen-on unix:@rig >/dev/null 2>&1'; sleep 3; $R msg move 0 0
+win a; $R msg move 5000 0; cam 5000 0; sleep 10
+$R sh 'kitty @ --to unix:@rig focus-window'; sleep 1; wins; view; $R msg focus kitty; sleep 1; wins; view
+```
+
+- **Proof:** `a` keeps the focus and the view stays at 5000, 0. `msg focus` then gives `kitty` the focus, with the view at 0, 0. Without the rule the request does that by itself.
+- **Checked by:** `focus_on_request.rs`, `window_rules_test.rs`, `test_app_chromium.py`.
+
 ### Pinned windows and widgets
 
 [Pinning to the screen](../../docs/rules-placement.md#pinning-to-the-screen) and [Widgets](../../docs/rules-placement.md#widgets).

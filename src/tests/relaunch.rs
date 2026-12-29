@@ -1504,7 +1504,7 @@ fn adopt_of_unfocused_window_keeps_focus_history() {
 
 /// `target`'s own app asks for the focus for it, with a token that names
 /// `requester` if there is one.
-fn ask_for_the_focus(
+pub(super) fn ask_for_the_focus(
     f: &mut Fixture,
     cid: ClientId,
     target: &ClientSurface,

@@ -75,8 +75,8 @@ pattern with `*`, so in practice it matches no window.
 Every rule that matches counts, not only the first. They are read from top to bottom:
 
 - A later rule wins for `decoration`, `opacity`, `blur`, `position`, `size`, `fullscreen`,
-  `focus_on_open`, `snap`, `resize_on_border`, `output`, `pinned_to_screen`, `widget`,
-  `preserve_aspect_ratio`, `border_width`, `border_color`, `border_color_focused`,
+  `focus_on_open`, `focus_on_request`, `snap`, `resize_on_border`, `output`, `pinned_to_screen`,
+  `widget`, `preserve_aspect_ratio`, `border_width`, `border_color`, `border_color_focused`,
   `corner_radius`, `shadow`, `capture`, `confine_pointer`, `scroll_factor`, `suspend_on_close`
   and `restore_windows`. `false` turns off what a rule above turned on. For `capture`, `true`
   undoes a `false` above.
@@ -131,8 +131,8 @@ Three commands change an open window until it closes, and saving the config does
 
 A window that takes the place of a [stand-in](suspend.md), the box of a suspended window,
 keeps that place. `position`, `size`, `pinned_to_screen` and `fullscreen` don't count for it,
-rules for its look, `capture`, `snap`, `resize_on_border`, `confine_pointer` and `scroll_factor`
-do.
+rules for its look, `capture`, `focus_on_request`, `snap`, `resize_on_border`, `confine_pointer`
+and `scroll_factor` do.
 
 ## Panels and other layer surfaces
 

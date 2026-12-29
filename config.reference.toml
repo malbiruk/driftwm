@@ -923,6 +923,9 @@
 # #   fullscreen            — `true` opens the window fullscreen
 # #   focus_on_open         — `false` opens it without the focus, and the view stays. A dialog takes the focus
 # #                           only when its parent window has it (default: true)
+# #   focus_on_request      — `false` refuses the focus when the app itself asks for it. A window list,
+# #                           `driftwm msg focus`, `Alt+Tab` and requests of other programs still work
+# #                           (default: true)
 # #   snap                  — `false` keeps it out of snapping: it snaps to nothing while it is dragged or
 # #                           resized, nothing snaps to it, and no group moves it along. `move-to-snap` and
 # #                           `resize-to-snap` work as usual (default: true)
