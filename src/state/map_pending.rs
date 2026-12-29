@@ -649,10 +649,12 @@ impl DriftWm {
             }
             // Widgets are in nobody's way, so only the cascade keeps two of them
             // apart.
-            if alone && rule.is_none_or(|r| !r.is_widget()) {
-                place
+            let covers_nothing = alone || slot.is_some();
+            let pos = slot.unwrap_or(place);
+            if covers_nothing && !rule.is_some_and(|r| r.is_widget()) {
+                pos
             } else {
-                slot.unwrap_or_else(|| self.cascade_position(place, window, frame))
+                self.cascade_position(pos, window, frame)
             }
         };
         CanvasSpawn {

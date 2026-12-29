@@ -361,18 +361,19 @@ fn opened_at(f: &mut Fixture, app_id: &str) -> (i32, i32) {
     window_position(f, &window).into()
 }
 
-/// Open two 400×300 windows that both appeared before either had a size.
-fn opened_together(f: &mut Fixture) -> [(i32, i32); 2] {
-    ["first", "second"]
-        .map(|app_id| {
-            let id = f.add_client();
-            (app_id, id, begin_window(f, id, app_id))
-        })
-        .map(|(app_id, id, surface)| {
-            finish_window(f, id, &surface, (400, 300));
-            let window = window_by_app_id(f, app_id).unwrap();
-            window_position(f, &window).into()
-        })
+/// Open 400×300 windows that all appeared before any had a size.
+fn opened_together<const N: usize>(f: &mut Fixture) -> [(i32, i32); N] {
+    std::array::from_fn(|i| {
+        let app_id = format!("window {i}");
+        let id = f.add_client();
+        let surface = begin_window(f, id, &app_id);
+        (app_id, id, surface)
+    })
+    .map(|(app_id, id, surface)| {
+        finish_window(f, id, &surface, (400, 300));
+        let window = window_by_app_id(f, &app_id).unwrap();
+        window_position(f, &window).into()
+    })
 }
 
 /// Whether a drag of `app_id`'s window with its group moves that window alone.
@@ -569,16 +570,55 @@ fn center_placement_does_not_step_off_a_pinned_window() {
     assert_eq!(opened_at(&mut f, "new"), MIDDLE);
 }
 
-/// No widget is in the way of another either, so they step off each other.
+/// No widget is in the way of another either, so they step off each other, on the
+/// empty canvas and beside a window.
 #[test]
 fn two_widgets_opened_without_a_position_do_not_hide_each_other() {
-    let mut f = Fixture::with_config(config("[[window_rules]]\napp_id = \"*\"\nwidget = true\n"));
-    f.add_output(1, (1920, 1080));
-    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+    for (beside_a_window, places) in [
+        (false, [MIDDLE, (785, 415)]),
+        (true, [(760, 702), (785, 727)]),
+    ] {
+        let mut f = Fixture::with_config(config(
+            "[[window_rules]]\napp_id = \"widget *\"\nwidget = true\n",
+        ));
+        f.add_output(1, (1920, 1080));
+        if beside_a_window {
+            window_at(&mut f, "window", MIDDLE);
+        }
+        park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
 
-    let places = ["clock", "note"].map(|app_id| opened_at(&mut f, app_id));
+        let opened = ["widget 1", "widget 2"].map(|app_id| opened_at(&mut f, app_id));
 
-    assert_eq!(places, [MIDDLE, (785, 415)]);
+        assert_eq!(opened, places);
+    }
+}
+
+/// By a commit without a picture, its window still there: at the place itself, and
+/// where the new one goes beside another.
+#[test]
+fn a_window_that_its_app_hides_is_not_in_the_way() {
+    for (hidden, shown, at) in [
+        (MIDDLE, None, MIDDLE),
+        ((760, 702), Some(MIDDLE), (760, 702)),
+    ] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        let surface = map_window(&mut f, id, "hidden", (400, 300));
+        let window = window_by_app_id(&mut f, "hidden").unwrap();
+        f.state()
+            .map_window(StageWindow::Client(window), hidden, true);
+        if let Some(shown) = shown {
+            window_at(&mut f, "shown", shown);
+        }
+        let toplevel = f.client(id).window(&surface);
+        toplevel.attach_null();
+        toplevel.commit();
+        f.double_roundtrip(id);
+        park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+
+        assert_eq!(opened_at(&mut f, "new"), at);
+    }
 }
 
 /// A rule that matches only as the window gets its first picture holds it in
@@ -763,6 +803,20 @@ fn at_the_left_edge_a_window_opens_on_the_right_of_the_focused_one_next_to_the_r
     work_in(&mut f, &focused, (0.0, 0.0), 1.0);
 
     assert_eq!(opened_at(&mut f, "new"), (836, 390));
+}
+
+/// Those that still wait for their place stand in the middle of the view, where the
+/// row passes.
+#[test]
+fn at_the_left_edge_four_windows_opened_together_stand_in_a_row() {
+    let mut f = Fixture::with_config(config("focus_placement = \"left\"\n"));
+    f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+
+    assert_eq!(
+        opened_together(&mut f),
+        [(12, 390), (424, 390), (836, 390), (1248, 390)]
+    );
 }
 
 /// On its right the new one would lie two windows off its place.

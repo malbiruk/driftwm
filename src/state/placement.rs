@@ -130,7 +130,7 @@ impl DriftWm {
         let (others, rects): (Vec<&StageWindow>, Vec<SnapRect>) = self
             .stage
             .windows()
-            .filter(|w| *w != new_window && !self.awaiting_placement(w))
+            .filter(|w| *w != new_window && self.takes_ground(w))
             .filter_map(|w| Some((w, self.snap_rect_for(w)?)))
             .unzip();
         let index_of = |w: &StageWindow| others.iter().position(|o| *o == w);
@@ -192,6 +192,12 @@ impl DriftWm {
     pub(crate) fn awaiting_placement(&self, w: &StageWindow) -> bool {
         w.wl_surface()
             .is_some_and(|s| self.map_pending.contains_key(&*s))
+    }
+
+    /// Whether a new window has to mind `w` where it stands: not while it waits for
+    /// its own place, nor while its app hides it by showing no picture.
+    fn takes_ground(&self, w: &StageWindow) -> bool {
+        !self.awaiting_placement(w) && !w.geometry().size.is_empty()
     }
 
     /// Geometry-only placement of `placing` (content sized `new_size`, wearing
@@ -280,7 +286,12 @@ impl DriftWm {
             // is not drawn where it sits and the flush moves it, so reserving
             // that ground would push the window being placed off into free
             // canvas for nothing.
-            if widget || is_fs || self.is_pinned(w) || self.hidden_by_deferred_adopt(w) {
+            if widget
+                || is_fs
+                || self.is_pinned(w)
+                || self.hidden_by_deferred_adopt(w)
+                || !self.takes_ground(w)
+            {
                 continue;
             }
             let Some(loc) = self.stage.position_of(w) else {

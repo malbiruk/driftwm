@@ -39,7 +39,7 @@ use super::real::TempDir;
 use super::relaunch::{begin_window, client_close, finish_window, inject_cache, present_token};
 use super::{
     Fixture, PositionOfI32, adopt_last_configure, config, give_ssd, keyboard_focus, map_window,
-    park_view, server_surface, settle, tick_until_settled, window_by_app_id, window_position,
+    park_view, server_surface, settle, tick_until_settled, window_position,
 };
 
 const SPLASH: (u16, u16) = (800, 600);
@@ -514,8 +514,8 @@ fn an_anchor_with_no_room_falls_back_to_the_splash() {
     assert!(!overlaps(&mut f, &m, &s), "beside it (M at {at:?})");
 }
 
-/// W in the middle of the view, focused, with a window 40 px off each side and
-/// one farther to the left, and the app's splash on top of W.
+/// W in the middle of the view, focused, with a window 40 px off each side, and the
+/// app's splash on top of W.
 fn launch_with_no_room(f: &mut Fixture) -> ClientId {
     f.add_output(1, (1920, 1080));
     let w = place(f, "w", MAIN, (0, 0));
@@ -524,7 +524,6 @@ fn launch_with_no_room(f: &mut Fixture) -> ClientId {
         ("right", (440, 0)),
         ("above", (0, -340)),
         ("below", (0, 340)),
-        ("far", (-1000, 10)),
     ] {
         place(f, app_id, MAIN, at);
     }
@@ -548,21 +547,22 @@ fn an_anchor_and_a_splash_with_no_room_are_covered() {
     assert_eq!((at.x_low, at.y_low), (25.0, 25.0));
 }
 
-/// Test 8d. While the main window loads, the user pans until W is a third in
-/// view and the splash is not. Neither is where the main window opens, so W is no
-/// anchor, and the main window docks on the window in the middle of the view.
+/// Test 8d. While the main window loads, the user pans to another window. W is
+/// still in view and has room above it, but the main window opens in the middle of
+/// the view, away from W and the splash, so it docks on the window there.
 #[test]
 fn a_main_window_opens_where_the_user_went_from_the_splash() {
     let mut f = Fixture::new();
-    let app = launch_with_no_room(&mut f);
-    let surface = begin_window(&mut f, app, "app");
-    park_view(&mut f, Point::from((-1770.0, -390.0)), 1.0);
+    let l = launch(&mut f);
+    place(&mut f, "there", MAIN, (-640, 0));
+    focus_in(&mut f, SPLASH_BESIDE_W, &l.s);
+    let surface = begin_window(&mut f, l.app, "app");
+    park_view(&mut f, Point::from((-1300.0, -390.0)), 1.0);
 
-    finish_window(&mut f, app, &surface, MAIN);
+    finish_window(&mut f, l.app, &surface, MAIN);
 
     let m = window_of(&mut f, "app", &surface);
-    let there = window_by_app_id(&mut f, "far").unwrap();
-    assert!(adjacent(&mut f, &m, &there));
+    assert_eq!(window_position(&mut f, &m), (-640, 312).into());
 }
 
 /// W is in view, but where the user panned to there is neither it nor the splash.
@@ -670,10 +670,14 @@ fn a_splash_that_adopted_a_slot_anchors_beside_it() {
     let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
     // Only the token can adopt: the splash is placed fresh first.
     f.state().expire_relaunch_fallback_for_test(sid);
-    focus_in(&mut f, (0.0, 0.0), &w);
+    focus_in(&mut f, (-390.0, -390.0), &w);
     let app = f.add_client();
     let (s, s_surface) = open(&mut f, app, "app", (300, 200));
     settle(&mut f);
+    assert!(
+        adjacent(&mut f, &s, &w),
+        "precondition: the splash docks on W"
+    );
     present_token(&mut f, app, &s_surface, token);
     finish_window(&mut f, app, &s_surface, (400, 300));
     assert_eq!(
@@ -682,6 +686,7 @@ fn a_splash_that_adopted_a_slot_anchors_beside_it() {
         "the splash took the slot"
     );
     assert_eq!(keyboard_focus(&mut f), Some(server_surface(&s)));
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
 
     let (m, _) = open(&mut f, app, "app", MAIN);
 
@@ -694,17 +699,16 @@ fn a_splash_that_adopted_a_slot_anchors_beside_it() {
 }
 
 /// Test 12. A splash pinned to the screen anchors nothing, as today: the main
-/// window docks on what lies nearest the view centre, not against W.
+/// window docks on what lies nearest the view centre, not against W, which is at
+/// its place too.
 #[test]
 fn a_pinned_splash_anchors_as_today() {
     let mut f = Fixture::new();
-    f.add_output(1, (1920, 1080));
-    let w = place(&mut f, "w", MAIN, (0, 0));
-    let decoy = place(&mut f, "decoy", (300, 200), (900, 700));
-    focus_in(&mut f, (0.0, 0.0), &w);
-    let app = f.add_client();
-    let (s, _) = open(&mut f, app, "app", SPLASH);
-    settle(&mut f);
+    let Launch { w, app, s, .. } = launch(&mut f);
+    assert!(
+        adjacent(&mut f, &s, &w),
+        "precondition: the splash docks on W"
+    );
     // Pinned after its youth was recorded, and by the action itself, past the
     // input that would count as a touch: only the anchor's own check is left.
     f.state().execute_action(&Action::TogglePinToScreen);
@@ -712,8 +716,9 @@ fn a_pinned_splash_anchors_as_today() {
         f.state().is_pinned(&s),
         "precondition: the splash is pinned"
     );
+    let decoy = place(&mut f, "decoy", (300, 200), (500, 330));
+    focus_in(&mut f, (-340.0, -390.0), &s);
     assert_eq!(keyboard_focus(&mut f), Some(server_surface(&s)));
-    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
 
     let (m, _) = open(&mut f, app, "app", MAIN);
 

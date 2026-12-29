@@ -2,7 +2,8 @@
 //! tells a splash screen from an app's main window, so a window that turns out
 //! to be one has to leave no trace: while it is young and leads its app, the
 //! app's next windows anchor where it anchored, not on it, and a stand-in slot
-//! it adopted goes back to the app's next window when it goes away.
+//! it adopted goes back to the app's next window when it goes away. Only one that
+//! opened beside nothing has no anchor to pass on: the next window opens beside it.
 
 use std::cell::Cell;
 use std::collections::HashMap;
