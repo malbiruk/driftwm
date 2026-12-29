@@ -79,7 +79,7 @@ New windows of the app still take the focus. `focus_on_open = false` keeps them 
 that the app itself maximizes or makes fullscreen takes the focus even with both rules.
 
 driftwm doesn't see why an app asks, so with this rule it also refuses some requests that began
-with a click or a key of yours:
+with a click or a key:
 
 - one window of the app should bring up another one that is already open, such as its settings
 - the app is started again from a key, and should only show the window it has
