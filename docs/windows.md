@@ -171,7 +171,7 @@ default:
 
 ```toml
 [keybindings]
-"mod+c" = "toggle-click-through"
+"mod+shift+t" = "toggle-click-through"
 ```
 
 - The window keeps the keyboard until a click goes to another window or to the empty canvas. A click
