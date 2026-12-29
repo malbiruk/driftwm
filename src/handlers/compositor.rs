@@ -1091,7 +1091,7 @@ impl DriftWm {
             .stage
             .windows()
             .filter_map(|w| {
-                if w == window || !w.takes_part_in_snapping() {
+                if w == window || !w.takes_part_in_snapping() || !self.takes_ground(w) {
                     return None;
                 }
                 let rect = self.snap_rect_for(w)?;

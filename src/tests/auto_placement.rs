@@ -593,32 +593,79 @@ fn two_widgets_opened_without_a_position_do_not_hide_each_other() {
     }
 }
 
-/// By a commit without a picture, its window still there: at the place itself, and
-/// where the new one goes beside another.
+/// Put a 400×300 window at `at` and have its app hide it, with a commit without a
+/// picture that leaves the window there.
+fn hidden_at(f: &mut Fixture, at: (i32, i32)) {
+    let id = f.add_client();
+    let surface = map_window(f, id, "hidden", (400, 300));
+    let window = window_by_app_id(f, "hidden").unwrap();
+    f.state().map_window(StageWindow::Client(window), at, true);
+    let toplevel = f.client(id).window(&surface);
+    toplevel.attach_null();
+    toplevel.commit();
+    f.double_roundtrip(id);
+}
+
+/// At the place itself, and where the new one goes beside another.
 #[test]
 fn a_window_that_its_app_hides_is_not_in_the_way() {
-    for (hidden, shown, at) in [
-        (MIDDLE, None, MIDDLE),
-        ((760, 702), Some(MIDDLE), (760, 702)),
+    for (placement, hidden, shown, at) in [
+        ("auto", MIDDLE, None, MIDDLE),
+        ("auto", (760, 702), Some(MIDDLE), (760, 702)),
+        ("center", MIDDLE, None, MIDDLE),
     ] {
-        let mut f = Fixture::new();
+        let mut f = Fixture::with_config(config(&format!("window_placement = \"{placement}\"\n")));
         f.add_output(1, (1920, 1080));
-        let id = f.add_client();
-        let surface = map_window(&mut f, id, "hidden", (400, 300));
-        let window = window_by_app_id(&mut f, "hidden").unwrap();
-        f.state()
-            .map_window(StageWindow::Client(window), hidden, true);
+        hidden_at(&mut f, hidden);
         if let Some(shown) = shown {
             window_at(&mut f, "shown", shown);
         }
-        let toplevel = f.client(id).window(&surface);
-        toplevel.attach_null();
-        toplevel.commit();
-        f.double_roundtrip(id);
         park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
 
-        assert_eq!(opened_at(&mut f, "new"), at);
+        assert_eq!(opened_at(&mut f, "new"), at, "{placement}, {hidden:?}");
     }
+}
+
+#[test]
+fn a_window_opened_behind_a_fullscreen_one_takes_the_side_of_a_hidden_window() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    hidden_at(&mut f, (760, 702));
+    let fullscreen = window_at(&mut f, "fullscreen", MIDDLE);
+    f.state().enter_fullscreen(&fullscreen, Some(output));
+
+    assert_eq!(opened_at(&mut f, "new"), (760, 702));
+}
+
+/// It was snapped to both. The title bar of the hidden one is all that is left of
+/// its frame, and it is the first that the growing one finds.
+#[test]
+fn a_window_that_grows_over_its_neighbour_moves_off_it_beside_a_hidden_one() {
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"hidden\"\ndecoration = \"server\"\n",
+    ));
+    f.add_output(1, (1920, 1080));
+    hidden_at(&mut f, (1172, 450));
+    let below = window_at(&mut f, "below", (760, 702));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "growing", (400, 300));
+    let growing = StageWindow::Client(window_by_app_id(&mut f, "growing").unwrap());
+    f.state().map_window(growing.clone(), MIDDLE, true);
+    f.state().refresh_stable_snap_rect(&growing);
+
+    let toplevel = f.client(id).window(&surface);
+    toplevel.set_size(400, 500);
+    toplevel.attach_new_buffer();
+    toplevel.commit();
+    f.double_roundtrip(id);
+
+    let below = f
+        .state()
+        .snap_rect_for(&StageWindow::Client(below))
+        .unwrap();
+    let grown = f.state().snap_rect_for(&growing).unwrap();
+    assert_eq!(grown.y_high - grown.y_low, 500.0, "precondition: it grew");
+    assert!(!grown.overlaps(&below), "{grown:?} over {below:?}");
 }
 
 /// A rule that matches only as the window gets its first picture holds it in

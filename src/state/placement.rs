@@ -194,9 +194,9 @@ impl DriftWm {
             .is_some_and(|s| self.map_pending.contains_key(&*s))
     }
 
-    /// Whether a new window has to mind `w` where it stands: not while it waits for
-    /// its own place, nor while its app hides it by showing no picture.
-    fn takes_ground(&self, w: &StageWindow) -> bool {
+    /// Whether a window being placed has to mind `w` where it stands: not while `w`
+    /// waits for its own place, nor while its app hides it by showing no picture.
+    pub(crate) fn takes_ground(&self, w: &StageWindow) -> bool {
         !self.awaiting_placement(w) && !w.geometry().size.is_empty()
     }
 
@@ -379,7 +379,7 @@ impl DriftWm {
         eligible.insert(0);
 
         for w in self.stage.windows() {
-            if w == new_window || w == &fs.window {
+            if w == new_window || w == &fs.window || !self.takes_ground(w) {
                 continue;
             }
             let widget = w
@@ -452,6 +452,7 @@ impl DriftWm {
             let dominated = self.stage.windows().any(|w| {
                 w != skip
                     && !self.is_pinned(w)
+                    && self.takes_ground(w)
                     && self.stage.position_of(w).is_some_and(|loc| {
                         (loc.x() - pos.x()).abs() <= 2.0 && (loc.y() - pos.y()).abs() <= 2.0
                     })
