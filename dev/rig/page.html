@@ -1,20 +1,22 @@
 <!DOCTYPE html>
 <!-- The page test_app_chromium.py drives. It reports what it saw in its title,
-which `driftwm msg state` carries: no debugging port, no script injected. -->
+which `driftwm msg state` carries: no script is injected. -->
 <meta charset="utf-8">
 <style>
   body { margin: 0; background: #204060; }
   button, select, video { position: absolute; left: 40px; width: 300px; height: 60px; font-size: 24px; }
   #pip { top: 40px } #full { top: 140px } #choice { top: 240px }
+  #note { left: 400px; top: 240px }
   video { left: 400px; top: 40px; height: 169px }
 </style>
 <button id="pip">picture in picture</button>
 <button id="full">fullscreen</button>
 <select id="choice"><option>zero<option>one<option>two<option>three<option>four</select>
+<button id="note">notification</button>
 <video muted autoplay></video>
 <canvas width="320" height="180" hidden></canvas>
 <script>
-  const $ = (q) => document.querySelector(q), said = {pip: "off", choice: "zero", typed: "", clicks: 0};
+  const $ = (q) => document.querySelector(q), said = {pip: "off", choice: "zero", note: "none", typed: "", clicks: 0};
   const report = () => {
     said.full = document.fullscreenElement ? "on" : "off";
     said.inner = `${innerWidth}x${innerHeight}`;
@@ -31,6 +33,11 @@ which `driftwm msg state` carries: no debugging port, no script injected. -->
   video.onleavepictureinpicture = () => tell("pip", "off");
   $("#full").onclick = () => document.fullscreenElement ? document.exitFullscreen()
     : document.documentElement.requestFullscreen();
+  $("#note").onclick = () => {
+    const note = new Notification("rig");
+    note.onshow = () => tell("note", "shown");
+    note.onclick = () => { tell("note", "clicked"); focus(); };
+  };
   $("#choice").onchange = (e) => tell("choice", e.target.value);
   addEventListener("click", () => tell("clicks", said.clicks + 1));
   addEventListener("keydown", (e) => e.key.length === 1 && tell("typed", said.typed + e.key));

@@ -1,14 +1,17 @@
 """Chromium on a local page (dev/rig/page.html) that reports through its
 title, so `msg state` says what the page saw: picture-in-picture, whose window
-names an empty app_id, the place of a <select>'s menu, and the way back from
-fit and fullscreen."""
+names an empty app_id, the place of a <select>'s menu, the way back from
+fit and fullscreen, and which requests for the focus a window rule refuses."""
 
+import json
 import re
+import time
 
 import pytest
 import realapps
 from apps import screen_rect
 from conftest import WaitTimeout
+from test_app_noctalia import CONFIG as NOCTALIA
 
 pytestmark = realapps.MARKS
 
@@ -16,16 +19,27 @@ PIP_TITLE = "Picture in picture"
 MENU_PLACED = r"xdg_popup#[0-9]+\.configure"
 PAGE_COLOUR = (0x20, 0x40, 0x60)
 # page.html's layout, in CSS pixels from the page's corner.
-PIP, FULLSCREEN, CHOICE = (190, 70), (190, 170), (190, 270)
+PIP, FULLSCREEN, CHOICE, NOTE = (190, 70), (190, 170), (190, 270), (550, 270)
+EMPTY = (600, 500)
+# How long after it opened a window's own app can't call the focus to it.
+ARRIVAL = 10
+ASKED = r"xdg_activation_v1#[0-9]+\.activate\("
+REFUSED = pytest.mark.config({"window_rules": [{"app_id": "chrom*", "focus_on_request": False}]})
+# A file has no notifications, and nobody is there to allow them.
+SITE = "http://127.0.0.1:8000"
+MAY_NOTIFY = {".config/chromium/Default/Preferences": json.dumps({"profile": {"content_settings": {
+    "exceptions": {"notifications": {f"{SITE},*": {"setting": 1}}}}}})}
+# noctalia's own layout.
+TOAST = (1700, 75)
 
 
 class Page:
-    def __init__(self, rig):
+    def __init__(self, rig, *flags, url="file:///mnt/rig/page.html", files=None):
         self.rig = rig
-        self.app = realapps.App(rig, "chromium").start(
+        self.app = realapps.App(rig, "chromium", files).start(
             "chromium", "--no-first-run", "--no-default-browser-check",
             "--password-store=basic", "--disable-background-networking",
-            "--disable-component-update", "--disable-sync", "--app=file:///mnt/rig/page.html")
+            "--disable-component-update", "--disable-sync", *flags, f"--app={url}")
         first = rig.wait_for(self._find, "the page's window", 40, error=WaitTimeout)
         self.id = first["id"]
         rig.settle(self.window, error=WaitTimeout)
@@ -131,4 +145,64 @@ def test_fullscreen_from_the_page_then_the_smoke_round(rig, page):
         page.wait_said("typed", text)
 
     realapps.smoke(rig, page.id, typed)
+    page.app.assert_no_protocol_error()
+
+
+def far_terminal(rig):
+    """A terminal so far from the page that no view shows both."""
+    work = rig.client("rig-work")["id"]
+    rig.msg("move", "--id", work, "--", 6000, 3000)
+    return work
+
+
+def go_to(rig, wid):
+    """The user goes to the window. Returns where the view is then."""
+    rig.msg("focus", "--id", wid)
+    rig.wait_for(lambda: rig.window(wid)["is_focused"], f"window {wid} focused", error=WaitTimeout)
+    return rig.settle(rig.camera)
+
+
+@pytest.mark.parametrize("followed", [True, pytest.param(False, marks=REFUSED)])
+def test_a_page_that_a_program_brings_to_the_front(rig, followed):
+    page = Page(rig, "--remote-debugging-port=9222")
+    time.sleep(ARRIVAL)
+    work = far_terminal(rig)
+    go_to(rig, page.id)
+    # Its request counts only once it can name some input of the user.
+    rig.inp(f"{page.aim(*EMPTY)} , click left")
+    page.wait_said("clicks", "1", error=WaitTimeout)
+    view = go_to(rig, work)
+    asked = len(page.app.lines(ASKED))
+
+    rig.sh("cd /tmp; port=http://127.0.0.1:9222/json; curl -sf $port/activate/"
+           "$(curl -sf $port/list | jq -r 'map(select(.type == \"page\"))[0].id')")
+
+    rig.wait_for(lambda: len(page.app.lines(ASKED)) > asked, "Chromium asking for the focus",
+                 error=WaitTimeout)
+    after = rig.settle(rig.camera)
+    assert rig.window(page.id if followed else work)["is_focused"]
+    assert (after != view) == followed, f"the view went from {view} to {after}"
+
+
+@REFUSED
+def test_a_click_on_the_pages_notification_goes_to_it_with_the_rule_too(rig):
+    realapps.App(rig, "noctalia", {".config/noctalia/config.toml": NOCTALIA}).start("noctalia")
+    realapps.wait_layer(rig, "noctalia-bar-main")
+    rig.spawn(["timeout", "120", "python3", "-m", "http.server", "8000", "--bind", "127.0.0.1",
+               "--directory", "/mnt/rig"])
+    rig.wait_for(lambda: rig.sh(f"curl -sf {SITE}/page.html || true"), "the web server",
+                 error=WaitTimeout)
+    page = Page(rig, url=f"{SITE}/page.html", files=MAY_NOTIFY)
+    work = far_terminal(rig)
+    go_to(rig, page.id)
+    rig.inp(f"{page.aim(*NOTE)} , click left")
+    page.wait_said("note", "shown", error=WaitTimeout)
+    go_to(rig, work)
+    realapps.wait_layer(rig, "noctalia-notification")
+    rig.settle(lambda: rig.grab("toast").pixel(*TOAST))
+
+    rig.inp("goto {} {} , click left".format(*TOAST))
+
+    page.wait_said("note", "clicked", error=WaitTimeout)
+    rig.wait_for(lambda: rig.window(page.id)["is_focused"], "the page focused")
     page.app.assert_no_protocol_error()
