@@ -101,6 +101,13 @@ pub fn parse_mouse_binding(s: &str, mod_key: ModKey) -> Result<MouseBinding, Str
     })
 }
 
+/// Whether an action string is the `"none"` that unbinds, ignoring surrounding
+/// whitespace: `parse_action` trims what it reads, so `" none "` ran that path
+/// anyway while the unbind compares below tested the raw string and refused it.
+pub(super) fn is_unbind(s: &str) -> bool {
+    s.trim() == "none"
+}
+
 /// Parse a keyboard action string like "exec foot" or "center-nearest up".
 pub fn parse_action(s: &str) -> Result<Action, String> {
     let s = s.trim();

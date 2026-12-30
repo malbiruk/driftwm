@@ -27,7 +27,7 @@ use crate::canvas::{CAMERA_LIMIT, NATIVE_ZOOM, ZOOM_MAX_LIMIT};
 use defaults::{
     default_bindings, default_gesture_bindings, default_mouse_bindings, default_touch_bindings,
 };
-use parse::names_modifier;
+use parse::{is_unbind, names_modifier};
 use parse_helpers::{
     Warnings, clamp_warn, collect_warn, corrected_warn, finite_non_negative, non_negative,
     non_negative_or_inf, parse_backend_config, parse_canvas_size, parse_decoration_config,
@@ -154,7 +154,7 @@ fn merge_context_bindings<K: Eq + Hash + Clone, V>(
                     continue;
                 }
             };
-            if action_str == "none" {
+            if is_unbind(action_str) {
                 bindings.remove(ctx, &key);
                 continue;
             }
@@ -762,7 +762,7 @@ impl Config {
                     match tap_result {
                         Ok(mods) => {
                             named_taps.insert(mods.clone());
-                            if action_str == "none" {
+                            if is_unbind(action_str) {
                                 tap_bindings.remove(&mods);
                             } else {
                                 match parse_action(action_str) {
@@ -782,7 +782,7 @@ impl Config {
                 match parse_key_combo(key_str, mod_key) {
                     Ok(mut combo) => {
                         combo.normalize();
-                        if action_str == "none" {
+                        if is_unbind(action_str) {
                             bindings.remove(&combo);
                         } else {
                             match parse_action(action_str) {

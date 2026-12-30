@@ -2260,6 +2260,59 @@ fn touch_user_binding_lands_only_in_its_context() {
     assert_eq!(config.touch_gestures.anywhere.get(&key), None);
 }
 
+/// `parse_action` trims what it reads, so `" none "` reaches the parser as
+/// `"none"`; the unbind compares tested the raw string, refused it as an
+/// invalid action, and left the key on its default.
+#[test]
+fn a_padded_none_unbinds_like_a_bare_one() {
+    let combo = |s| {
+        let mut c = parse::parse_key_combo(s, ModKey::Super).unwrap();
+        c.normalize();
+        c
+    };
+    let (defaults, _) = Config::from_toml_collect("").unwrap();
+    assert!(defaults.bindings.contains_key(&combo("mod+q")));
+    assert!(defaults.mouse.on_canvas.contains_key(&mouse_key("left")));
+    assert!(
+        defaults
+            .gestures
+            .on_canvas
+            .contains_key(&gesture_key("2-finger-pinch"))
+    );
+    assert!(
+        defaults
+            .touch_gestures
+            .anywhere
+            .contains_key(&GestureTrigger::Swipe { fingers: 3 })
+    );
+    let toml_str = r#"
+        [keybindings]
+        "mod+q" = " none "
+        [mouse.on-canvas]
+        "left" = " none "
+        [gestures.on-canvas]
+        "2-finger-pinch" = " none "
+        [touch.anywhere]
+        "3-finger-swipe" = " none "
+    "#;
+    let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();
+    assert!(!config.bindings.contains_key(&combo("mod+q")));
+    assert!(!config.mouse.on_canvas.contains_key(&mouse_key("left")));
+    assert!(
+        !config
+            .gestures
+            .on_canvas
+            .contains_key(&gesture_key("2-finger-pinch"))
+    );
+    assert!(
+        !config
+            .touch_gestures
+            .anywhere
+            .contains_key(&GestureTrigger::Swipe { fingers: 3 })
+    );
+    assert!(warnings.is_empty(), "got: {warnings:?}");
+}
+
 #[test]
 fn touch_none_unbinds_default_in_its_context() {
     let toml_str = r#"
