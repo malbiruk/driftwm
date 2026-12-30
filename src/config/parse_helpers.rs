@@ -1056,7 +1056,7 @@ pub(super) fn parse_hot_corners(
         (HotCorner::BottomRight, "bottom_right", &hcf.bottom_right),
     ] {
         let Some(s) = raw else { continue };
-        if s == "none" {
+        if super::parse::is_unbind(s) {
             bindings.remove(&corner);
             continue;
         }
