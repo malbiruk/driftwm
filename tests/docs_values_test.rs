@@ -826,6 +826,13 @@ fn limits_in_the_text_are_the_limits_the_loader_applies() {
             |c| c.effects.animate_blur_fps as f64,
         ),
         clamp(
+            "blur_radius",
+            Form::Setting("effects"),
+            Some(up_to),
+            None,
+            |c| c.effects.blur_radius as f64,
+        ),
+        clamp(
             "drift",
             Form::Setting("navigation"),
             Some(up_to),

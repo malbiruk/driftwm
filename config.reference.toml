@@ -379,7 +379,7 @@
 # # blur = true
 
 [effects]
-# blur_radius = 5                # how many times the blur is applied. More is softer
+# blur_radius = 5                # how many times the blur is applied. More is softer, up to 16
 # blur_strength = 1.5            # how far it spreads each time
 # animate_blur_fps = 20          # how many times per second the blur follows a background
                                  # that moves by itself, such as an animated shader or a live

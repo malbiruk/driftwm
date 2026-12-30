@@ -613,7 +613,10 @@ fn behind_own_chrome(
 /// strength: reach and pad are both physical pixels, so a pad sized from the
 /// unscaled strength is short by the scale factor on every HiDPI output.
 fn blur_pad(offset: f32, passes: usize) -> i32 {
-    ((offset * (1u32 << (passes + 1)) as f32).ceil() as i32).clamp(16, 256)
+    // `passes` comes from the config's clamped `blur_radius`; the checked shift
+    // keeps any other caller from overflowing the shift in `passes + 1`.
+    let reach = 1u32.checked_shl(passes as u32 + 1).unwrap_or(u32::MAX);
+    ((offset * reach as f32).ceil() as i32).clamp(16, 256)
 }
 
 /// Step the per-window blur allocations are rounded up to, in physical pixels.

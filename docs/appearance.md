@@ -178,7 +178,7 @@ In `[effects]`:
 
 Default: `5`
 
-How many times the blur is applied. More is softer.
+How many times the blur is applied. More is softer, up to 16.
 
 ### `blur_strength`
 

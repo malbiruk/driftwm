@@ -799,7 +799,7 @@ pub(super) fn parse_effects_config(raw: EffectsFileConfig, errors: &mut Warnings
         );
     }
     EffectsConfig {
-        blur_radius: raw.blur_radius.unwrap_or(5),
+        blur_radius: blur_radius(raw.blur_radius, errors),
         blur_strength: finite_non_negative(raw.blur_strength, "effects.blur_strength", 1.5, errors),
         // 0 = off (frost freezes, stops re-sampling the animated wallpaper).
         animate_blur_fps: raw.animate_blur_fps.unwrap_or(20).min(144),
@@ -869,6 +869,29 @@ pub(super) fn parse_transform(s: &str) -> Result<Transform, String> {
         "flipped-270" => Ok(Transform::Flipped270),
         _ => Err(format!("unknown transform '{s}'")),
     }
+}
+
+/// Most blur passes `[effects] blur_radius` may ask for. Each pass is a GPU
+/// pass per blurred window per frame, and `blur_pad` shifts a `u32` by
+/// `passes + 1`, so a radius past 30 is not only slow: it overflows the shift,
+/// which panics a debug build and gives a garbage pad in release.
+pub(super) const MAX_BLUR_RADIUS: u32 = 16;
+
+/// The blur pass count, held to [`MAX_BLUR_RADIUS`] with a warning.
+pub(super) fn blur_radius(value: Option<u32>, errors: &mut Warnings) -> u32 {
+    let value = value.unwrap_or(5);
+    if value > MAX_BLUR_RADIUS {
+        push_warn(
+            errors,
+            Severity::Corrected,
+            format!(
+                "config: effects.blur_radius {value} above maximum {MAX_BLUR_RADIUS}, \
+                 using {MAX_BLUR_RADIUS}"
+            ),
+        );
+        return MAX_BLUR_RADIUS;
+    }
+    value
 }
 
 pub(super) fn parse_output_mode(s: &str) -> Result<OutputMode, String> {
@@ -1087,6 +1110,16 @@ pub(super) fn parse_hot_corners(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blur_radius_is_capped_and_warned() {
+        let mut errors = Vec::new();
+        assert_eq!(blur_radius(None, &mut errors), 5);
+        assert_eq!(blur_radius(Some(3), &mut errors), 3);
+        assert!(errors.is_empty());
+        assert_eq!(blur_radius(Some(31), &mut errors), MAX_BLUR_RADIUS);
+        assert_eq!(errors.len(), 1);
+    }
 
     #[test]
     fn clamp_warn_in_range_is_silent() {
