@@ -79,7 +79,7 @@
 
 [env]
 # # Environment variables for every program that driftwm starts. They win over the ones
-# # driftwm sets itself: `MOZ_ENABLE_WAYLAND`, `QT_QPA_PLATFORM`, `SDL_VIDEODRIVER`,
+# # driftwm sets itself: `MOZ_ENABLE_WAYLAND`, `QT_QPA_PLATFORM`, `SDL_VIDEO_DRIVER`,
 # # `GDK_BACKEND` and `ELECTRON_OZONE_PLATFORM_HINT`.
 # # Example:
 # # QT_WAYLAND_DISABLE_WINDOWDECORATION = "1"
