@@ -73,7 +73,7 @@ In each `[[window_rules]]` entry:
 
 ### `border_width`
 
-In pixels. 0 is no border. Not with the decoration "none".
+In pixels, up to 4096. 0 is no border. Not with the decoration "none".
 
 ### `border_color`
 
@@ -85,7 +85,7 @@ In pixels. 0 is no border. Not with the decoration "none".
 
 ### `corner_radius`
 
-In pixels. Not with the decoration "none".
+In pixels, up to 4096. Not with the decoration "none".
 
 ### `shadow`
 

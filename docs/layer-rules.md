@@ -48,7 +48,7 @@ From 0.0 to 1.0 (default: 1.0).
 
 ### `border_width`
 
-In pixels (default: 0).
+In pixels, up to 4096 (default: 0).
 
 ### `border_color`
 
@@ -56,7 +56,7 @@ In pixels (default: 0).
 
 ### `corner_radius`
 
-In pixels (default: 0).
+In pixels, up to 4096 (default: 0).
 
 ### `shadow`
 

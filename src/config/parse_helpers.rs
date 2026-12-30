@@ -357,7 +357,7 @@ pub(super) fn parse_decoration_config(
         corner_radius: clamp_warn(
             raw.corner_radius.unwrap_or(defaults.corner_radius),
             0,
-            i32::MAX,
+            MAX_DECORATION_PX,
             "decorations.corner_radius",
             errors,
         ),
@@ -365,7 +365,7 @@ pub(super) fn parse_decoration_config(
         border_width: clamp_warn(
             raw.border_width.unwrap_or(defaults.border_width),
             0,
-            i32::MAX,
+            MAX_DECORATION_PX,
             "decorations.border_width",
             errors,
         ),
@@ -400,7 +400,7 @@ pub(super) fn parse_decoration_config(
         title_bar_height: clamp_warn(
             raw.title_bar_height.unwrap_or(defaults.title_bar_height),
             1,
-            i32::MAX,
+            MAX_DECORATION_PX,
             "decorations.title_bar_height",
             errors,
         ),
@@ -638,10 +638,17 @@ pub(super) fn parse_window_rule(
     // would overflow the wheel steps, which are whole numbers.
     let scroll_factor =
         scroll_factor.map(|v| clamp_warn(v, 0.1, 100.0, "window rule scroll_factor", errors));
-    let border_width =
-        border_width.map(|bw| clamp_warn(bw, 0, i32::MAX, "window rule border_width", errors));
-    let corner_radius =
-        corner_radius.map(|cr| clamp_warn(cr, 0, i32::MAX, "window rule corner_radius", errors));
+    let border_width = border_width
+        .map(|bw| clamp_warn(bw, 0, MAX_DECORATION_PX, "window rule border_width", errors));
+    let corner_radius = corner_radius.map(|cr| {
+        clamp_warn(
+            cr,
+            0,
+            MAX_DECORATION_PX,
+            "window rule corner_radius",
+            errors,
+        )
+    });
     let border_color =
         border_color.and_then(|s| parse_rule_color(&s, "window rule border_color", errors));
     let border_color_focused = border_color_focused
@@ -712,11 +719,11 @@ pub(super) fn parse_layer_rule(rule: LayerRuleFile, errors: &mut Warnings) -> La
             opacity: opacity.map(|v| clamp_warn(v, 0.0, 1.0, "layer rule opacity", errors)),
             blur,
             border_width: border_width
-                .map(|bw| clamp_warn(bw, 0, i32::MAX, "layer rule border_width", errors)),
+                .map(|bw| clamp_warn(bw, 0, MAX_DECORATION_PX, "layer rule border_width", errors)),
             border_color: border_color
                 .and_then(|s| parse_rule_color(&s, "layer rule border_color", errors)),
             corner_radius: corner_radius
-                .map(|cr| clamp_warn(cr, 0, i32::MAX, "layer rule corner_radius", errors)),
+                .map(|cr| clamp_warn(cr, 0, MAX_DECORATION_PX, "layer rule corner_radius", errors)),
             shadow,
             capture,
             click_through,
@@ -870,6 +877,13 @@ pub(super) fn parse_transform(s: &str) -> Result<Transform, String> {
         _ => Err(format!("unknown transform '{s}'")),
     }
 }
+
+/// Ceiling for a border width or corner radius, in pixels. Both are summed with
+/// the shadow pad and with other window edges in `i32` (see `render/chrome.rs`),
+/// so the old `i32::MAX` ceiling overflowed there — a panic in a debug build, a
+/// wrapped negative pad in release. Well past any real panel, and small enough
+/// that every such sum stays inside `i32`.
+pub(super) const MAX_DECORATION_PX: i32 = 4096;
 
 pub(super) fn parse_output_mode(s: &str) -> Result<OutputMode, String> {
     if s == "preferred" {
@@ -1087,6 +1101,26 @@ pub(super) fn parse_hot_corners(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `border_width` was summed with the shadow pad in `i32` in
+    /// `render/chrome.rs`, so its old `i32::MAX` ceiling overflowed there.
+    #[test]
+    fn decoration_sizes_have_a_ceiling() {
+        let (config, warnings) = crate::config::Config::from_toml_collect(
+            "[decorations]\nborder_width = 2147483647\ncorner_radius = 2147483647\n             title_bar_height = 2147483647\n             [[window_rules]]\napp_id = \"a\"\nborder_width = 2147483647\ncorner_radius = 2147483647\n             [[layer_rules]]\nnamespace = \"b\"\nborder_width = 2147483647\ncorner_radius = 2147483647\n",
+        )
+        .unwrap();
+        assert_eq!(config.decorations.border_width, MAX_DECORATION_PX);
+        assert_eq!(config.decorations.corner_radius, MAX_DECORATION_PX);
+        assert_eq!(config.decorations.title_bar_height, MAX_DECORATION_PX);
+        let rule = &config.window_rules[0];
+        assert_eq!(rule.border_width, Some(MAX_DECORATION_PX));
+        assert_eq!(rule.corner_radius, Some(MAX_DECORATION_PX));
+        let layer = &config.layer_rules[0].applied;
+        assert_eq!(layer.border_width, Some(MAX_DECORATION_PX));
+        assert_eq!(layer.corner_radius, Some(MAX_DECORATION_PX));
+        assert_eq!(warnings.len(), 7, "{warnings:?}");
+    }
 
     #[test]
     fn clamp_warn_in_range_is_silent() {
