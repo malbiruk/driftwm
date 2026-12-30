@@ -279,7 +279,12 @@ where
     let output_scale = output.current_scale().fractional_scale();
     let scale = Scale::from(output_scale);
     let transform = output.current_transform();
-    let output_mode_size = output.current_mode().unwrap().size;
+    // An output left without a mode (unplugged between the request and this
+    // frame) has no size to capture. Dropping the requests sends `failed`, as
+    // `Screencopy`'s `Drop` does, instead of panicking the render loop.
+    let Some(output_mode_size) = output.current_mode().map(|mode| mode.size) else {
+        return false;
+    };
     // Same predicate `compose_frame` culled the canvas on, read from the same
     // unticked state, so the clear agrees with the elements it is clearing for.
     let opaque_clear = state.fullscreen_conceals_canvas(output);
@@ -602,7 +607,15 @@ pub fn render_capture_frames<R: DriftRenderer>(
     let output_scale = output.current_scale().fractional_scale();
     let scale = Scale::from(output_scale);
     let output_transform = output.current_transform();
-    let output_mode_size = output.current_mode().unwrap().size;
+    // As in `render_screencopy`: no mode, no size to capture. A frame left
+    // pending here would wait forever, so each one is failed on the spot.
+    let Some(output_mode_size) = output.current_mode().map(|mode| mode.size) else {
+        for capture in &pending {
+            capture.frame.failed(FailureReason::Unknown);
+            state.image_copy_capture_state.frame_failed(&capture.frame);
+        }
+        return;
+    };
     let capture_key = format!("cap:{}", output.name());
     let opaque_clear = state.fullscreen_conceals_canvas(output);
 
