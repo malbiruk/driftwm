@@ -871,6 +871,11 @@ pub(super) fn parse_transform(s: &str) -> Result<Transform, String> {
     }
 }
 
+/// Highest refresh `mode = "WxH@Hz"` may ask for. A mode the monitor does not
+/// list is synthesized, and the CVT path rejects anything past 500 Hz; the
+/// ceiling is generous so a listed high-refresh mode still validates.
+pub(super) const MAX_MODE_HZ: u32 = 1000;
+
 pub(super) fn parse_output_mode(s: &str) -> Result<OutputMode, String> {
     if s == "preferred" {
         return Ok(OutputMode::Preferred);
@@ -886,17 +891,32 @@ pub(super) fn parse_output_mode(s: &str) -> Result<OutputMode, String> {
     let (w_str, h_str) = res_part
         .split_once('x')
         .ok_or_else(|| format!("invalid mode '{s}', expected WxH or WxH@Hz"))?;
+    // The backend takes both sides as a `u16` and the refresh in millihertz as
+    // an `i32`, so the numbers are held inside those: "0x0" and "-1x-2" parsed
+    // and reached the backend as 0 and 65535, and a refresh past 2 147 483 Hz
+    // overflows that `i32` on the way to millihertz.
     let w: i32 = w_str
         .parse()
         .map_err(|_| format!("invalid width in mode '{s}'"))?;
     let h: i32 = h_str
         .parse()
         .map_err(|_| format!("invalid height in mode '{s}'"))?;
+    let side = 1..=i32::from(u16::MAX);
+    if !side.contains(&w) || !side.contains(&h) {
+        return Err(format!(
+            "invalid size in mode '{s}', expected width and height from 1 to 65535"
+        ));
+    }
     match hz_part {
         Some(hz_str) => {
             let hz: u32 = hz_str
                 .parse()
                 .map_err(|_| format!("invalid refresh rate in mode '{s}'"))?;
+            if !(1..=MAX_MODE_HZ).contains(&hz) {
+                return Err(format!(
+                    "invalid refresh rate in mode '{s}', expected 1 to {MAX_MODE_HZ} Hz"
+                ));
+            }
             Ok(OutputMode::SizeRefresh(w, h, hz))
         }
         None => Ok(OutputMode::Size(w, h)),
@@ -1289,6 +1309,28 @@ mod tests {
         assert!(parse_output_mode("big").is_err());
         assert!(parse_output_mode("1920").is_err());
         assert!(parse_output_mode("1920x1080@fast").is_err());
+    }
+
+    /// The backend takes the sides as a `u16` and the refresh in millihertz as
+    /// an `i32`, so a mode outside those used to parse and reach it as 0, 65535
+    /// or a wrapped refresh.
+    #[test]
+    fn parse_mode_rejects_what_the_backend_cannot_take() {
+        for bad in [
+            "0x0",
+            "1920x0",
+            "0x1080",
+            "-1x-2",
+            "70000x1080",
+            "1920x1080@0",
+            "1920x1080@5000000",
+        ] {
+            assert!(parse_output_mode(bad).is_err(), "{bad} was accepted");
+        }
+        assert_eq!(
+            parse_output_mode("65535x65535@1000").unwrap(),
+            OutputMode::SizeRefresh(65535, 65535, 1000)
+        );
     }
 
     #[test]
