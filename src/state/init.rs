@@ -497,6 +497,7 @@ impl DriftWm {
             output_globals: HashMap::new(),
             disabled_outputs: HashMap::new(),
             satellite: None,
+            xwayland_display: None,
             udev_devices: HashMap::new(),
             last_titlebar_click: None,
             hot_corner_latch: None,
