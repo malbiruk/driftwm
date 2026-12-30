@@ -916,12 +916,26 @@ pub(super) fn parse_output_position(val: &::toml::Value) -> Result<OutputPositio
                     arr.len()
                 ));
             }
-            let x = arr[0]
-                .as_integer()
-                .ok_or("position[0] must be an integer")? as i32;
-            let y = arr[1]
-                .as_integer()
-                .ok_or("position[1] must be an integer")? as i32;
+            // TOML integers are `i64` and a layout position is an `i32`: a plain
+            // `as i32` turned [4294967296, 0] into [0, 0] with no warning, so
+            // an out-of-range coordinate is refused instead.
+            let to_i32 = |v: i64, i: usize| {
+                i32::try_from(v).map_err(|_| {
+                    format!("position[{i}] {v} is out of range for a monitor position")
+                })
+            };
+            let x = to_i32(
+                arr[0]
+                    .as_integer()
+                    .ok_or("position[0] must be an integer")?,
+                0,
+            )?;
+            let y = to_i32(
+                arr[1]
+                    .as_integer()
+                    .ok_or("position[1] must be an integer")?,
+                1,
+            )?;
             Ok(OutputPosition::Fixed(x, y))
         }
         _ => Err("position must be \"auto\" or [x, y]".into()),
@@ -1313,6 +1327,34 @@ mod tests {
     fn parse_position_invalid_string() {
         let val = ::toml::Value::String("left".into());
         assert!(parse_output_position(&val).is_err());
+    }
+
+    /// TOML integers are `i64`; a coordinate past `i32` truncated silently
+    /// (`[4294967296, 0]` came out as `[0, 0]`) instead of being refused.
+    #[test]
+    fn parse_position_out_of_range() {
+        for pair in [
+            (i64::from(i32::MAX) + 1, 0),
+            (1 << 32, 0),
+            (0, i64::from(i32::MIN) - 1),
+        ] {
+            let val = ::toml::Value::Array(vec![
+                ::toml::Value::Integer(pair.0),
+                ::toml::Value::Integer(pair.1),
+            ]);
+            assert!(
+                parse_output_position(&val).is_err(),
+                "{pair:?} was accepted"
+            );
+        }
+        let edge = ::toml::Value::Array(vec![
+            ::toml::Value::Integer(i64::from(i32::MAX)),
+            ::toml::Value::Integer(i64::from(i32::MIN)),
+        ]);
+        assert_eq!(
+            parse_output_position(&edge).unwrap(),
+            OutputPosition::Fixed(i32::MAX, i32::MIN)
+        );
     }
 
     #[test]
