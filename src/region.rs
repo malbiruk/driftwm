@@ -53,12 +53,22 @@ fn bounding_box(
     ))
 }
 
+/// An `i64` coordinate squeezed into the `i32` a region rect holds, saturating
+/// at the ends rather than wrapping.
+fn to_i32(v: i64) -> i32 {
+    i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
+}
+
 fn decompose(region: &RegionAttributes, output: &mut Vec<Rectangle<i32, Logical>>) {
+    // Every side here is a client's to choose, so the sweep runs in `i64`: a
+    // rect placed near the edge of `i32` makes `loc + size` overflow, which
+    // panics a debug build and wraps into a garbage span in release.
+    // `bounding_box` counts in `i64` for the same reason.
     let ys = BTreeSet::from_iter(
         region
             .rects
             .iter()
-            .flat_map(|(_, r)| [r.loc.y, r.loc.y + r.size.h]),
+            .flat_map(|(_, r)| [i64::from(r.loc.y), i64::from(r.loc.y) + i64::from(r.size.h)]),
     );
 
     let mut ys = ys.into_iter();
@@ -66,18 +76,19 @@ fn decompose(region: &RegionAttributes, output: &mut Vec<Rectangle<i32, Logical>
         return;
     };
 
-    let mut spans = Vec::<(i32, i32)>::new();
+    let mut spans = Vec::<(i64, i64)>::new();
 
     for hi in ys {
         spans.clear();
 
         'region: for (kind, r) in &region.rects {
-            if hi <= r.loc.y || r.loc.y + r.size.h <= lo {
+            let (ry, rh) = (i64::from(r.loc.y), i64::from(r.size.h));
+            if hi <= ry || ry + rh <= lo {
                 continue;
             }
 
-            let mut x1 = r.loc.x;
-            let mut x2 = r.loc.x + r.size.w;
+            let mut x1 = i64::from(r.loc.x);
+            let mut x2 = i64::from(r.loc.x) + i64::from(r.size.w);
             if x1 == x2 {
                 continue;
             }
@@ -127,8 +138,15 @@ fn decompose(region: &RegionAttributes, output: &mut Vec<Rectangle<i32, Logical>
             }
         }
 
+        // Back into the `i32` the caller's rects are in: a side past the range
+        // saturates, as `bounding_box`'s does, and a sliver that clamping
+        // collapses is dropped rather than emitted empty.
+        let (lo_i, hi_i) = (to_i32(lo), to_i32(hi));
         for (x1, x2) in spans.drain(..) {
-            output.push(Rectangle::from_extremities((x1, lo), (x2, hi)));
+            let (x1, x2) = (to_i32(x1), to_i32(x2));
+            if x1 < x2 && lo_i < hi_i {
+                output.push(Rectangle::from_extremities((x1, lo_i), (x2, hi_i)));
+            }
         }
 
         lo = hi;
@@ -164,6 +182,17 @@ mod tests {
         for (i, a) in out.iter().enumerate() {
             assert!(out[i + 1..].iter().all(|b| !a.overlaps(*b)));
         }
+    }
+
+    /// A client chooses a region rect's sides, so one sitting at the edge of
+    /// `i32` used to overflow the sweep's `loc + size` — a panic in a debug
+    /// build, a wrapped span in release. It decomposes to what fits.
+    #[test]
+    fn a_rect_at_the_edge_of_i32_decomposes_without_overflowing() {
+        let out = rects_of(&add([rect(i32::MAX - 1, i32::MAX - 1, i32::MAX, i32::MAX)]));
+        assert_eq!(out, [rect(i32::MAX - 1, i32::MAX - 1, 1, 1)]);
+        let out = rects_of(&add([rect(i32::MIN, i32::MIN, i32::MAX, i32::MAX)]));
+        assert_eq!(out, [rect(i32::MIN, i32::MIN, i32::MAX, i32::MAX)]);
     }
 
     #[test]
