@@ -108,6 +108,38 @@ pub fn parse_action(s: &str) -> Result<Action, String> {
         Some((n, a)) => (n, Some(a.trim())),
         None => (s, None),
     };
+    // Actions that take no argument. A word after one of them ("quit now",
+    // "zoom-in 2") is a typo, not something to swallow: it used to bind the
+    // action with the argument silently discarded, so the key did the wrong
+    // thing with no warning. Refused like an action missing its argument.
+    const NO_ARG: [&str; 23] = [
+        "exec-terminal",
+        "exec-launcher",
+        "close-window",
+        "suspend-window",
+        "center-window",
+        "focus-center",
+        "home-toggle",
+        "zoom-in",
+        "zoom-out",
+        "zoom-reset",
+        "zoom-to-fit",
+        "zoom-to-fit-snapped",
+        "toggle-fullscreen",
+        "maximize-window",
+        "fit-window",
+        "maximize-window-snapped",
+        "fit-window-snapped",
+        "fill-window",
+        "toggle-pin-to-screen",
+        "toggle-click-through",
+        "reload-config",
+        "toggle-cursor-pan",
+        "quit",
+    ];
+    if arg.is_some() && NO_ARG.contains(&name) {
+        return Err(format!("{name} takes no argument"));
+    }
     match name {
         "exec" => {
             let cmd = arg.ok_or("exec requires a command argument")?;
@@ -957,6 +989,26 @@ mod tests {
                 alt: true,
                 ..Modifiers::EMPTY
             }
+        );
+    }
+
+    /// A word after an action that takes none is a typo; it used to be
+    /// swallowed and the action bound anyway.
+    #[test]
+    fn an_action_that_takes_no_argument_refuses_one() {
+        for spec in [
+            "quit now",
+            "zoom-in 2",
+            "close-window foo",
+            "reload-config extra",
+            "exec-terminal --title",
+        ] {
+            assert!(parse_action(spec).is_err(), "{spec} was accepted");
+        }
+        assert_eq!(parse_action("quit").unwrap(), Action::Quit);
+        assert_eq!(
+            parse_action("exec foot").unwrap(),
+            Action::Exec("foot".into())
         );
     }
 }
