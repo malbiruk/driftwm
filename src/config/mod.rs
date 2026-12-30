@@ -806,11 +806,20 @@ impl Config {
         // whatever `cycle-windows forward` is bound to, so rebinding the cycle
         // key moves the hold modifier with it. Reading the forward binding (not
         // backward) keeps the backward binding's extra shift out of the set.
+        // A HashMap's order is arbitrary, so two forward bindings (a bare
+        // `mod+Tab` and a chord with extras, say) would pick a different hold
+        // modifier from run to run: the fewest modifiers wins, then the chord
+        // as it is written, so the same config always gives the same hold.
         let cycle_hold = bindings
             .iter()
-            .find(|(_, action)| matches!(action, Action::CycleWindows { backward: false }))
-            .map(|(combo, _)| combo.modifiers.clone())
+            .filter(|(_, action)| matches!(action, Action::CycleWindows { backward: false }))
+            .map(|(combo, _)| &combo.modifiers)
             .filter(|m| !m.is_empty())
+            .min_by_key(|m| {
+                let set = [m.ctrl, m.alt, m.shift, m.logo, m.mod3];
+                (set.iter().filter(|b| **b).count(), m.to_string())
+            })
+            .cloned()
             .unwrap_or(Modifiers {
                 alt: true,
                 ..Modifiers::EMPTY

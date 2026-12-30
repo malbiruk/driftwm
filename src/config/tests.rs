@@ -2260,6 +2260,31 @@ fn touch_user_binding_lands_only_in_its_context() {
     assert_eq!(config.touch_gestures.anywhere.get(&key), None);
 }
 
+/// A `HashMap`'s order is arbitrary, so two forward `cycle-windows` bindings
+/// picked the hold modifier by whichever one the walk reached first: the same
+/// config gave a different hold chord from run to run.
+#[test]
+fn the_cycle_hold_is_the_same_every_load() {
+    let toml_str = r#"
+        [bindings]
+        disable_defaults = ["keys"]
+        [keybindings]
+        "mod+Tab" = "cycle-windows forward"
+        "mod+alt+shift+Tab" = "cycle-windows forward"
+    "#;
+    for _ in 0..20 {
+        let (config, _) = Config::from_toml_collect(toml_str).unwrap();
+        assert_eq!(
+            config.cycle_hold,
+            Modifiers {
+                logo: true,
+                ..Modifiers::EMPTY
+            },
+            "the bare chord is the hold"
+        );
+    }
+}
+
 #[test]
 fn touch_none_unbinds_default_in_its_context() {
     let toml_str = r#"
