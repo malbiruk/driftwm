@@ -250,9 +250,9 @@ impl DriftWm {
         );
     }
 
-    /// The desktop-entry cache, refreshed on directory-mtime change (cheap). Uses
-    /// the warmed cache, building it synchronously on the first miss if the warm
-    /// hasn't landed.
+    /// The desktop-entry cache, refreshed when a directory changed (cheap to
+    /// check). Uses the warmed cache, building it synchronously on the first
+    /// miss if the warm hasn't landed.
     pub(crate) fn desktop_entries(&mut self) -> &mut DesktopEntryCache {
         let cache = self.desktop_entry_cache.get_or_insert_with(|| {
             tracing::info!(
