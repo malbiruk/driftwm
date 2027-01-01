@@ -43,15 +43,21 @@ pub struct AppIdentity {
 /// `Send`** so the startup warmer can build it off the event-loop thread; the
 /// static assertion below enforces it.
 ///
-/// Staleness is keyed on the scanned directories' mtimes, which change when an
-/// entry is added or removed. Editing a file in place does not bump its
-/// directory's mtime and so is not detected — an accepted limitation.
+/// Staleness is keyed on where each scanned directory resolves to and its
+/// mtime. The mtime changes when an entry is added or removed; the resolved
+/// path changes when a symlink above it is repointed, which is how NixOS
+/// installs and updates apps (its store directories all share one mtime).
+/// Editing a file in place changes neither and so is not detected — an
+/// accepted limitation.
 #[derive(Debug)]
 pub struct DesktopEntryCache {
     dirs: Vec<PathBuf>,
-    mtimes: Vec<Option<SystemTime>>,
+    stamps: Vec<Option<DirStamp>>,
     entries: Vec<CachedEntry>,
 }
+
+/// A directory's resolved path and mtime.
+type DirStamp = (PathBuf, SystemTime);
 
 const _: fn() = || {
     fn assert_send<T: Send>() {}
@@ -87,7 +93,7 @@ impl DesktopEntryCache {
     /// spec's subdirectory ids (`kde4/foo.desktop` → `kde4-foo`) are out of
     /// scope.
     pub fn new(dirs: Vec<PathBuf>) -> Self {
-        let mtimes = dirs.iter().map(|d| dir_mtime(d)).collect();
+        let stamps = dirs.iter().map(|d| dir_stamp(d)).collect();
         let mut entries = Vec::new();
         let mut claimed: HashSet<String> = HashSet::new();
 
@@ -147,7 +153,7 @@ impl DesktopEntryCache {
 
         Self {
             dirs,
-            mtimes,
+            stamps,
             entries,
         }
     }
@@ -197,13 +203,13 @@ impl DesktopEntryCache {
             .map(|e| e.exec.clone())
     }
 
-    /// True if any scanned directory's mtime differs from the snapshot taken at
-    /// build time — an entry was added or removed.
+    /// True if any scanned directory's stamp differs from the snapshot taken at
+    /// build time — an entry was added or removed, or the directory replaced.
     pub fn is_stale(&self) -> bool {
         self.dirs
             .iter()
-            .zip(&self.mtimes)
-            .any(|(dir, snapshot)| dir_mtime(dir) != *snapshot)
+            .zip(&self.stamps)
+            .any(|(dir, snapshot)| dir_stamp(dir) != *snapshot)
     }
 
     /// Rebuild the cache in place if it has gone stale. Returns whether a
@@ -218,8 +224,10 @@ impl DesktopEntryCache {
     }
 }
 
-fn dir_mtime(dir: &Path) -> Option<SystemTime> {
-    std::fs::metadata(dir).and_then(|m| m.modified()).ok()
+fn dir_stamp(dir: &Path) -> Option<DirStamp> {
+    let resolved = dir.canonicalize().ok()?;
+    let mtime = resolved.metadata().and_then(|m| m.modified()).ok()?;
+    Some((resolved, mtime))
 }
 
 /// XDG application directories in precedence order: `$XDG_DATA_HOME/applications`
@@ -799,6 +807,44 @@ mod tests {
         assert!(cache.resolve("b").is_some());
         assert!(!cache.is_stale());
         assert!(!cache.refresh());
+    }
+
+    /// NixOS swaps in a whole new directory by repointing a symlink above it,
+    /// and every directory in its store has the same fixed mtime.
+    #[test]
+    fn cache_refreshes_when_a_symlink_above_the_directory_is_repointed() {
+        let tmp = TempDir::new();
+        let store_mtime = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        let generation = |name: &str, entry: &str| {
+            let apps = tmp.subdir(name).join("applications");
+            std::fs::create_dir(&apps).unwrap();
+            write_entry(
+                &apps,
+                &format!("{entry}.desktop"),
+                &desktop(&format!("Name={entry}\nExec={entry}")),
+            );
+            std::fs::File::open(&apps)
+                .unwrap()
+                .set_modified(store_mtime)
+                .unwrap();
+            tmp.path.join(name)
+        };
+        let old = generation("old", "a");
+        let new = generation("new", "b");
+        let profile = tmp.path.join("profile");
+        std::os::unix::fs::symlink(&old, &profile).unwrap();
+
+        let mut cache = DesktopEntryCache::new(vec![profile.join("applications")]);
+        assert!(cache.resolve("a").is_some());
+        assert!(!cache.is_stale());
+
+        std::fs::remove_file(&profile).unwrap();
+        std::os::unix::fs::symlink(&new, &profile).unwrap();
+
+        assert!(cache.refresh());
+        assert!(cache.resolve("a").is_none());
+        assert!(cache.resolve("b").is_some());
+        assert!(!cache.is_stale());
     }
 
     #[test]
