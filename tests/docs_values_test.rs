@@ -826,6 +826,39 @@ fn limits_in_the_text_are_the_limits_the_loader_applies() {
             |c| c.effects.animate_blur_fps as f64,
         ),
         clamp(
+            "border_width",
+            Form::Setting("decorations"),
+            Some(up_to),
+            None,
+            |c| c.decorations.border_width as f64,
+        ),
+        clamp(
+            "corner_radius",
+            Form::Setting("decorations"),
+            Some(up_to),
+            None,
+            |c| c.decorations.corner_radius as f64,
+        ),
+        clamp("border_width", RULES, Some(up_to), None, |c| {
+            c.window_rules[0].border_width.unwrap_or(0) as f64
+        }),
+        clamp("corner_radius", RULES, Some(up_to), None, |c| {
+            c.window_rules[0].corner_radius.unwrap_or(0) as f64
+        }),
+        clamp(
+            "title_bar_height",
+            Form::Setting("decorations"),
+            Some(up_to),
+            None,
+            |c| c.decorations.title_bar_height as f64,
+        ),
+        clamp("border_width", LAYER_RULES, Some(up_to), None, |c| {
+            c.layer_rules[0].applied.border_width.unwrap_or(0) as f64
+        }),
+        clamp("corner_radius", LAYER_RULES, Some(up_to), None, |c| {
+            c.layer_rules[0].applied.corner_radius.unwrap_or(0) as f64
+        }),
+        clamp(
             "drift",
             Form::Setting("navigation"),
             Some(up_to),

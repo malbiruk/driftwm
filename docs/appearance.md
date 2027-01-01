@@ -48,7 +48,7 @@ In `[decorations]`:
 
 Default: `25`
 
-Height of driftwm's own title bar, in pixels.
+Height of driftwm's own title bar, in pixels, up to 4096.
 
 ### `bg_color`
 
@@ -98,7 +98,7 @@ In `[decorations]`:
 
 Default: `10`
 
-How round the corners are, in pixels. They are square while the window covers the whole screen beside the panels.
+How round the corners are, in pixels, up to 4096. They are square while the window covers the whole screen beside the panels.
 
 ### `shadow`
 
@@ -118,7 +118,7 @@ In `[decorations]`:
 
 Default: `0`
 
-Width of the border, in pixels. 0 is no border, and the mode "none" has none either.
+Width of the border, in pixels, up to 4096. 0 is no border, and the mode "none" has none either.
 
 ### `border_color`
 

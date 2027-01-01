@@ -331,12 +331,12 @@
 [decorations]
 # bg_color = "#ffffff"           # background of driftwm's own title bar
 # fg_color = "#333333"           # its title and its ×
-# corner_radius = 10             # how round the corners are, in pixels. They are square while
+# corner_radius = 10             # how round the corners are, in pixels, up to 4096. They are square while
                                  # the window covers the whole screen beside the panels
 # shadow = true                  # windows have a shadow, except while one covers the whole
                                  # screen beside the panels
 
-# title_bar_height = 25          # height of driftwm's own title bar, in pixels
+# title_bar_height = 25          # height of driftwm's own title bar, in pixels, up to 4096
 # font = "Adwaita Sans"          # font of its title, any that is installed. The default is in the
                                  # package adwaita-fonts
 # font_size = 11                 # in points
@@ -359,7 +359,7 @@
 # # rule doesn't change it.
 # default_mode = "client"
 
-# border_width = 0               # width of the border, in pixels. 0 is no border, and the
+# border_width = 0               # width of the border, in pixels, up to 4096. 0 is no border, and the
                                  # mode "none" has none either
 # border_color = "#333333"       # border of windows without the focus
 # border_color_focused = "#333333"  # border of the focused window. A color of its own shows
@@ -959,10 +959,10 @@
 # #   blur                  — `true` blurs what is behind the window. It costs GPU time, less when zoomed out.
 # #                           `false` leaves the window out of `blur` of `[decorations]`. An app that asks for
 # #                           blur itself still gets it
-# #   border_width          — in pixels. 0 is no border. Not with the decoration "none"
+# #   border_width          — in pixels, up to 4096. 0 is no border. Not with the decoration "none"
 # #   border_color          — "#rrggbb" or "#rrggbbaa", without the focus
 # #   border_color_focused  — "#rrggbb" or "#rrggbbaa", with the focus
-# #   corner_radius         — in pixels. Not with the decoration "none"
+# #   corner_radius         — in pixels, up to 4096. Not with the decoration "none"
 # #   shadow                — `true` or `false`. Not with the decoration "none"
 # #   capture               — `false` shows it black in screenshots, recordings and screen sharing (default: true)
 # #   confine_pointer       — keeps the pointer of a mouse or trackpad inside the window while it has the focus,
@@ -1033,9 +1033,9 @@
 # #   blur          — `true` blurs what is behind the surface (default: false). This works only on the screen, on
 # #                   the layers Top and Overlay. There, a program that asks for blur itself gets it also with
 # #                   `false`
-# #   border_width  — in pixels (default: 0)
+# #   border_width  — in pixels, up to 4096 (default: 0)
 # #   border_color  — "#rrggbb" or "#rrggbbaa" (default: `border_color` of `[decorations]`)
-# #   corner_radius — in pixels (default: 0)
+# #   corner_radius — in pixels, up to 4096 (default: 0)
 # #   shadow        — `true` or `false` (default: false)
 # #   capture       — `false` shows it black in screenshots, recordings and screen sharing (default: true)
 # #   click_through — lets the mouse, touch and pen through the surface to what is behind it
