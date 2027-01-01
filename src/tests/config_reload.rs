@@ -373,10 +373,13 @@ fn reload_keeps_the_displays_children_are_pointed_at() {
     let mut f = Fixture::new();
     // Set at startup outside the config, so the rebuilt child env lacks them.
     f.state().set_session_env("wayland-7");
+    // What `xwayland::setup` does at startup: the display it picked goes into
+    // child_env and is remembered apart from it.
     f.state()
         .config
         .child_env
         .insert("DISPLAY".into(), ":3".into());
+    f.state().xwayland_display = Some(":3".into());
 
     f.state()
         .reload_config_from_contents("[navigation]\ndrift = 0.5\n");
@@ -387,6 +390,28 @@ fn reload_keeps_the_displays_children_are_pointed_at() {
         Some("wayland-7")
     );
     assert_eq!(env.get("DISPLAY").map(String::as_str), Some(":3"));
+}
+
+/// A `[env] DISPLAY` the old config carried is not the satellite's and must
+/// not outlive the line it came from: editing or removing it used to leave
+/// the old value in place, because the reload copied `DISPLAY` out of the old
+/// `child_env` without asking where it came from.
+#[test]
+fn reload_drops_a_displays_env_line_that_was_removed() {
+    let mut f = Fixture::with_config(config("[env]\nDISPLAY = \":9\"\n"));
+    assert_eq!(
+        f.state()
+            .config
+            .child_env
+            .get("DISPLAY")
+            .map(String::as_str),
+        Some(":9")
+    );
+
+    f.state()
+        .reload_config_from_contents("[navigation]\ndrift = 0.5\n");
+
+    assert_eq!(f.state().config.child_env.get("DISPLAY"), None);
 }
 
 /// Runs on `drift = 0.25` and watches `path`. Tests save values of another

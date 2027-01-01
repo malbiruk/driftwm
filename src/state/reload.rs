@@ -274,9 +274,11 @@ impl DriftWm {
 
         // child_env auto-rebuilds via `Config::from_raw`; process env
         // untouched. Re-apply the session variables, and forward the display
-        // `xwayland::setup` added at startup.
+        // `xwayland::setup` added at startup — from the field that remembers
+        // it, not from the old child_env: a `[env] DISPLAY` line edited out of
+        // the config used to be carried over as if it were the satellite's.
         super::layer_session_env(&mut new_config.child_env, &self.session_env);
-        if let Some(display) = self.config.child_env.get("DISPLAY").cloned() {
+        if let Some(display) = self.xwayland_display.clone() {
             new_config.child_env.insert("DISPLAY".into(), display);
         }
 

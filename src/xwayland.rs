@@ -94,6 +94,9 @@ pub fn setup(state: &mut DriftWm, export_to_session: bool) {
         .config
         .child_env
         .insert("DISPLAY".into(), display_name.clone());
+    // Remembered apart from child_env so a config reload re-layers this value
+    // and not a DISPLAY the old config's `[env]` carried.
+    state.xwayland_display = Some(display_name.clone());
 
     if export_to_session {
         export_display(&display_name);

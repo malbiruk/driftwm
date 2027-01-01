@@ -1536,6 +1536,12 @@ pub struct DriftWm {
 
     pub satellite: Option<crate::xwayland::Satellite>,
 
+    /// The `:N` display [`crate::xwayland::setup`] handed to children, `None`
+    /// until it runs or when the satellite is off. Kept apart from
+    /// `config.child_env` so a reload forwards this value only, never a
+    /// `DISPLAY` line the old config happened to have.
+    pub xwayland_display: Option<String>,
+
     /// Udev backend devices, keyed by their KMS (primary) DRM node. Each value
     /// is an `Rc`-cloneable handle so the render loop and protocols
     /// (gamma_control) can borrow independently of `DriftWm`. Empty when the
