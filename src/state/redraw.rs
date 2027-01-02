@@ -43,15 +43,18 @@ impl DriftWm {
             // that output. A resolved window always returns: when visible on no
             // output it marks nothing, rather than falling through to the
             // `mark_all_dirty` path and redrawing every output for it.
-            let margin = f64::from(
-                self.config.decorations.title_bar_height
-                    + driftwm::config::DecorationConfig::SHADOW_RADIUS.ceil() as i32,
-            );
+            let margin = self.config.decorations.title_bar_height
+                + driftwm::config::DecorationConfig::SHADOW_RADIUS.ceil() as i32;
+            let [offset_x, offset_y] = self.config.decorations.shadow_offset;
+            let left = f64::from(margin + offset_x.saturating_neg().max(0));
+            let right = f64::from(margin + offset_x.max(0));
+            let top = f64::from(margin + offset_y.saturating_neg().max(0));
+            let bottom = f64::from(margin + offset_y.max(0));
             let mut chrome_bbox = win_bbox;
-            chrome_bbox.loc.x -= margin;
-            chrome_bbox.loc.y -= margin;
-            chrome_bbox.size.w += 2.0 * margin;
-            chrome_bbox.size.h += 2.0 * margin;
+            chrome_bbox.loc.x -= left;
+            chrome_bbox.loc.y -= top;
+            chrome_bbox.size.w += left + right;
+            chrome_bbox.size.h += top + bottom;
             for output in self.space.outputs() {
                 let (cam, zoom) = {
                     let os = output_state(output);

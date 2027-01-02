@@ -11,6 +11,32 @@ combos. It has one output and no input devices of its own, so there is no second
 output, touch, gestures or tablet, and `msg` cannot move the pointer. For
 those, use the rig.
 
+## Infinite WM preview
+
+`dev/scripts/infinite-wm` builds a separately named executable under the
+checkout's ignored `target/` directory, then runs it only as a nested winit
+window. Its persistent config is
+`$XDG_CONFIG_HOME/infinitewm/config.toml` (or `~/.config/infinitewm/config.toml`
+when `XDG_CONFIG_HOME` is unset or relative). The starter config has corner-only
+borders and no autostart; it does not read or write the host compositor's config.
+The nested Wayland display gets its own IPC socket. This is a removable preview,
+not a bare-metal installation or a full rename of DriftWM's internal protocol
+names.
+
+```sh
+dev/scripts/infinite-wm build
+dev/scripts/infinite-wm up
+dev/scripts/infinite-wm client preview
+dev/scripts/infinite-wm shot target/infinite-wm-preview.png
+dev/scripts/infinite-wm down
+dev/scripts/infinite-wm uninstall
+```
+
+Open `target/infinite-wm-preview.png` in VS Code to inspect the screenshot.
+`uninstall` asks before stopping the nested preview and removing its binary and
+config file. It leaves the source checkout in place; delete that folder
+separately if desired.
+
 ## Requirements
 
 - A running Wayland session (`WAYLAND_DISPLAY` set).

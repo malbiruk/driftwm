@@ -98,8 +98,13 @@ fn push_layer_chrome<R: DriftRenderer>(
             &super::chrome::BorderAndShadow {
                 border_width,
                 corner_radius,
+                border_type: applied
+                    .and_then(|r| r.border_type)
+                    .unwrap_or(driftwm::config::BorderType::Window),
                 shadow: shadow_enabled,
                 border_color,
+                shadow_color: state.config.decorations.shadow_color,
+                shadow_offset: state.config.decorations.shadow_offset,
                 focused: false,
             },
             opacity,

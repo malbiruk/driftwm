@@ -15,10 +15,10 @@ use super::toml::{
     WindowRuleFile, ZoomMinFile,
 };
 use super::types::{
-    BackendConfig, CanvasSize, DecorationConfig, DecorationMode, EffectsConfig, FocusPlacement,
-    FontWeight, GpuScope, HotCorners, ModKey, OutputConfig, OutputMode, OutputOutlineSettings,
-    OutputPosition, PassList, Pattern, RenderGpu, RestoreWindows, TitleAlign, WidgetKind,
-    WindowRule, ZoomMin,
+    BackendConfig, BorderType, CanvasSize, DecorationConfig, DecorationMode, EffectsConfig,
+    FocusPlacement, FontWeight, GpuScope, HotCorners, ModKey, OutputConfig, OutputMode,
+    OutputOutlineSettings, OutputPosition, PassList, Pattern, RenderGpu, RestoreWindows,
+    TitleAlign, WidgetKind, WindowRule, ZoomMin,
 };
 use crate::canvas::{CanvasBounds, POSITION_LIMIT};
 
@@ -315,6 +315,19 @@ pub(super) fn parse_decoration_config(
         }
     };
 
+    let border_type = match raw.border_type.as_deref() {
+        Some("window") | None => BorderType::Window,
+        Some("corners") => BorderType::Corners,
+        Some(other) => {
+            collect_warn(
+                errors,
+                format!("config: unknown border_type '{other}', using window"),
+            );
+            BorderType::Window
+        }
+    };
+    let shadow_offset = raw.shadow_offset.unwrap_or(defaults.shadow_offset);
+
     let font_weight = match raw
         .font_weight
         .as_deref()
@@ -381,6 +394,29 @@ pub(super) fn parse_decoration_config(
             "border_color_focused",
             errors,
         ),
+        border_type,
+        shadow_color: resolve_color(
+            raw.shadow_color,
+            defaults.shadow_color,
+            "shadow_color",
+            errors,
+        ),
+        shadow_offset: [
+            clamp_warn(
+                shadow_offset[0],
+                -DecorationConfig::MAX_SHADOW_OFFSET,
+                DecorationConfig::MAX_SHADOW_OFFSET,
+                "decorations.shadow_offset[0]",
+                errors,
+            ),
+            clamp_warn(
+                shadow_offset[1],
+                -DecorationConfig::MAX_SHADOW_OFFSET,
+                DecorationConfig::MAX_SHADOW_OFFSET,
+                "decorations.shadow_offset[1]",
+                errors,
+            ),
+        ],
         opacity: clamp_warn(
             raw.opacity.unwrap_or(defaults.opacity),
             0.0,
@@ -592,6 +628,17 @@ pub(super) fn parse_window_rule(
         }
         parsed
     });
+    let border_type = r.border_type.as_deref().and_then(|value| match value {
+        "window" => Some(BorderType::Window),
+        "corners" => Some(BorderType::Corners),
+        other => {
+            collect_warn(
+                errors,
+                format!("config: window rule border_type '{other}' invalid, ignoring"),
+            );
+            None
+        }
+    });
     Some(WindowRule {
         app_id,
         title,
@@ -612,6 +659,7 @@ pub(super) fn parse_window_rule(
         border_width,
         border_color,
         border_color_focused,
+        border_type,
         corner_radius,
         shadow: r.shadow,
         output: r.output,

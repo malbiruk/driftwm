@@ -85,15 +85,17 @@ sockets() {
 
 pin() {
     [[ -f $STATE/display ]] || die "nothing is up (nested up)"
-    local display parent pid caller=${WAYLAND_DISPLAY:-}
+    local display parent pid marker caller=${WAYLAND_DISPLAY:-}
     display=$(<"$STATE/display")
     parent=$(<"$STATE/parent")
     pid=$(<"$STATE/pid")
+    marker=$STATE/config.toml
+    [[ -f $STATE/marker ]] && marker=$(<"$STATE/marker")
     # WAYLAND_DISPLAY may be an absolute path; the socket's name is what counts.
     if [[ $display == "${parent##*/}" || $display == "${caller##*/}" ]]; then
         die "refusing: $display is the session up ran in or this command runs in, not a nested instance"
     fi
-    running "$pid" "$STATE/config.toml" || die "the nested instance died; see $STATE/log"
+    running "$pid" "$marker" || die "the nested instance died; see $STATE/log"
     serves "$pid" "$display" || die "refusing: pid $pid does not serve $display"
     export DRIFTWM_SOCKET=$SOCKETS/ipc-$display.sock
 }
@@ -114,12 +116,18 @@ query() {
 }
 
 cmd_up() {
+    local config_path=$STATE/config.toml
     [[ -n ${WAYLAND_DISPLAY:-} ]] ||
         die "WAYLAND_DISPLAY is not set: a nested instance opens as a window in a running Wayland session"
+    if [[ -n ${NESTED_CONFIG:-} && ! -f $NESTED_CONFIG ]]; then
+        die "NESTED_CONFIG does not exist: $NESTED_CONFIG"
+    fi
     command -v jq >/dev/null || die "jq is not installed: the reads parse driftwm msg's JSON with it"
     [[ -x $BIN ]] || die "no driftwm binary at $BIN: cargo build --bin driftwm, or set NESTED_BIN"
     if [[ -f $STATE/pid ]]; then
-        if running "$(<"$STATE/pid")" "$STATE/config.toml"; then
+        local marker=$STATE/config.toml
+        [[ -f $STATE/marker ]] && marker=$(<"$STATE/marker")
+        if running "$(<"$STATE/pid")" "$marker"; then
             die "already up on $(cat "$STATE/display" 2>/dev/null) (nested down first)"
         fi
         cmd_down >/dev/null
@@ -128,11 +136,16 @@ cmd_up() {
     mkdir -p -m 700 "$STATE"
     # Without --config the instance would read the caller's own config and
     # start a second copy of its autostart inside the nest.
-    echo 'autostart = []' >"$STATE/config.toml"
+    if [[ -n ${NESTED_CONFIG:-} ]]; then
+        config_path=$NESTED_CONFIG
+    else
+        echo 'autostart = []' >"$STATE/config.toml"
+    fi
+    echo "$config_path" >"$STATE/marker"
     echo "$WAYLAND_DISPLAY" >"$STATE/parent"
     local before pid path candidate display=
     before=$(sockets)
-    "$BIN" --backend winit --config "$STATE/config.toml" >"$STATE/log" 2>&1 &
+    "$BIN" --backend winit --config "$config_path" >"$STATE/log" 2>&1 &
     pid=$!
     echo "$pid" >"$STATE/pid"
 
@@ -159,7 +172,7 @@ cmd_up() {
         # Not TERM: the compositor reads signals in its event loop, which a
         # start that hangs may never reach.
         kill -KILL "$pid" 2>/dev/null || true
-        rm -f "$STATE/pid" "$STATE/parent"
+        rm -f "$STATE/pid" "$STATE/parent" "$STATE/marker"
         die "the instance did not come up; see $STATE/log"
     fi
     echo "$display" >"$STATE/display"
@@ -167,7 +180,8 @@ cmd_up() {
 }
 
 cmd_down() {
-    local pid
+    local pid marker=$STATE/config.toml
+    [[ -f $STATE/marker ]] && marker=$(<"$STATE/marker")
     if [[ -f $STATE/clients ]]; then
         while read -r pid; do
             stop "$pid" "$CLIENT_MARK"
@@ -175,12 +189,12 @@ cmd_down() {
     fi
     if [[ -f $STATE/pid ]]; then
         pid=$(<"$STATE/pid")
-        if running "$pid" "$STATE/config.toml"; then
-            stop "$pid" "$STATE/config.toml"
+        if running "$pid" "$marker"; then
+            stop "$pid" "$marker"
             echo "stopped pid $pid"
         fi
     fi
-    rm -f "$STATE"/{pid,display,parent,clients,config.toml,log}
+    rm -f "$STATE"/{pid,display,parent,clients,config.toml,marker,log}
     rmdir "$STATE" 2>/dev/null || true
 }
 

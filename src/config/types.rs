@@ -717,6 +717,13 @@ pub enum DecorationMode {
     None,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BorderType {
+    #[default]
+    Window,
+    Corners,
+}
+
 /// Font weight for SSD title bar text. The renderer asks fontconfig for the
 /// nearest weight the chosen family actually ships.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1030,6 +1037,7 @@ pub struct WindowRule {
     pub border_width: Option<i32>,
     pub border_color: Option<[u8; 4]>,
     pub border_color_focused: Option<[u8; 4]>,
+    pub border_type: Option<BorderType>,
     /// Per-window corner radius override. Ignored for `decoration = "none"`.
     /// `None` means inherit the global value.
     pub corner_radius: Option<i32>,
@@ -1087,6 +1095,7 @@ pub struct AppliedWindowRule {
     pub border_width: Option<i32>,
     pub border_color: Option<[u8; 4]>,
     pub border_color_focused: Option<[u8; 4]>,
+    pub border_type: Option<BorderType>,
     pub corner_radius: Option<i32>,
     pub shadow: Option<bool>,
     pub output: Option<String>,
@@ -1159,6 +1168,9 @@ impl AppliedWindowRule {
         if let Some(bcf) = rule.border_color_focused {
             self.border_color_focused = Some(bcf);
         }
+        if let Some(bt) = rule.border_type {
+            self.border_type = Some(bt);
+        }
         if let Some(cr) = rule.corner_radius {
             self.corner_radius = Some(cr);
         }
@@ -1204,6 +1216,7 @@ impl From<&WindowRule> for AppliedWindowRule {
             border_width: rule.border_width,
             border_color: rule.border_color,
             border_color_focused: rule.border_color_focused,
+            border_type: rule.border_type,
             corner_radius: rule.corner_radius,
             shadow: rule.shadow,
             output: rule.output.clone(),
@@ -1317,6 +1330,10 @@ pub struct DecorationConfig {
     pub border_width: i32,
     pub border_color: [u8; 4],
     pub border_color_focused: [u8; 4],
+    pub border_type: BorderType,
+    pub shadow_color: [u8; 4],
+    /// Shadow displacement in logical pixels; positive X is right and positive Y is down.
+    pub shadow_offset: [i32; 2],
     /// Opacity for unfocused windows that carry no `opacity` of their own.
     pub opacity: f64,
     /// Opacity for the focused window when it carries no `opacity` of its own.
@@ -1345,6 +1362,9 @@ impl Default for DecorationConfig {
             border_width: 0,
             border_color: [0x33, 0x33, 0x33, 0xFF],
             border_color_focused: [0x33, 0x33, 0x33, 0xFF],
+            border_type: BorderType::Window,
+            shadow_color: [0x00, 0x00, 0x00, 0x66],
+            shadow_offset: [0, 0],
             opacity: 1.0,
             opacity_focused: 1.0,
             blur: false,
@@ -1394,6 +1414,15 @@ pub fn effective_border_color_focused(
     applied
         .and_then(|r| r.border_color_focused)
         .unwrap_or(decorations.border_color_focused)
+}
+
+pub fn effective_border_type(
+    applied: Option<&AppliedWindowRule>,
+    decorations: &DecorationConfig,
+) -> BorderType {
+    applied
+        .and_then(|r| r.border_type)
+        .unwrap_or(decorations.border_type)
 }
 
 /// The opacity a window is drawn at. A rule or IPC-set `opacity` pins the
@@ -1465,7 +1494,7 @@ pub fn effective_shadow_enabled(
 
 impl DecorationConfig {
     pub const SHADOW_RADIUS: f32 = 14.0;
-    pub const SHADOW_COLOR: [u8; 4] = [0x00, 0x00, 0x00, 0x66];
+    pub const MAX_SHADOW_OFFSET: i32 = 4096;
     pub const RESIZE_BORDER_WIDTH: i32 = 8;
 }
 

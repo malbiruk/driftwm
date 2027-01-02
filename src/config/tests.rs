@@ -631,6 +631,41 @@ fn a_non_ascii_colour_warns_and_keeps_the_default() {
 }
 
 #[test]
+fn border_type_accepts_window_and_corners() {
+    let (window, warnings) =
+        Config::from_toml_collect("[decorations]\nborder_type = \"window\"\n").unwrap();
+    assert!(warnings.is_empty());
+    assert_eq!(window.decorations.border_type, BorderType::Window);
+
+    let (corners, warnings) =
+        Config::from_toml_collect("[decorations]\nborder_type = \"corners\"\n").unwrap();
+    assert!(warnings.is_empty());
+    assert_eq!(corners.decorations.border_type, BorderType::Corners);
+}
+
+#[test]
+fn decoration_shadow_color_and_offset_are_configurable() {
+    let (config, warnings) = Config::from_toml_collect(
+        "[decorations]\nshadow_color = \"#12345678\"\nshadow_offset = [-12, 7]\n",
+    )
+    .unwrap();
+    assert!(warnings.is_empty());
+    assert_eq!(config.decorations.shadow_color, [0x12, 0x34, 0x56, 0x78]);
+    assert_eq!(config.decorations.shadow_offset, [-12, 7]);
+
+    let (config, warnings) =
+        Config::from_toml_collect("[decorations]\nshadow_offset = [-5000, 5000]\n").unwrap();
+    assert_eq!(
+        config.decorations.shadow_offset,
+        [
+            -DecorationConfig::MAX_SHADOW_OFFSET,
+            DecorationConfig::MAX_SHADOW_OFFSET
+        ]
+    );
+    assert_eq!(warnings.len(), 2);
+}
+
+#[test]
 fn a_nul_in_a_key_binding_drops_it_with_a_warning() {
     let toml_str = "[keybindings]\n\"mod+\\u0000\" = \"close-window\"\n";
     let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();

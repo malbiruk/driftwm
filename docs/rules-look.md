@@ -67,13 +67,17 @@ every frame and can't hand the picture of the app straight to the monitor.
 
 ## Border, corners and shadow
 
-<!-- settings: window_rules.border_width, window_rules.border_color, window_rules.border_color_focused, window_rules.corner_radius, window_rules.shadow -->
+<!-- settings: window_rules.border_width, window_rules.border_type, window_rules.border_color, window_rules.border_color_focused, window_rules.corner_radius, window_rules.shadow -->
 
 In each `[[window_rules]]` entry:
 
 ### `border_width`
 
 In pixels. 0 is no border. Not with the decoration "none".
+
+### `border_type`
+
+"window" around the full frame, or "corners" around the rounded corners.
 
 ### `border_color`
 

@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use driftwm::config::BorderType;
+
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
@@ -405,7 +407,10 @@ pub(crate) fn resize_crossfade(
                 corner_clip: Some(clip),
                 border_shader: None,
                 border_width: 0,
+                border_type: BorderType::Window,
                 border_color: [0; 4],
+                shadow_color: [0, 0, 0, 0],
+                shadow_offset: [0, 0],
                 focused: false,
                 shadow_shader: None,
                 bar: None,
@@ -485,7 +490,10 @@ pub(crate) struct CloseChrome<'a> {
     pub corner_clip: Option<&'a GlesTexProgram>,
     pub border_shader: Option<&'a GlesPixelProgram>,
     pub border_width: i32,
+    pub border_type: BorderType,
     pub border_color: [u8; 4],
+    pub shadow_color: [u8; 4],
+    pub shadow_offset: [i32; 2],
     pub focused: bool,
     pub shadow_shader: Option<&'a GlesPixelProgram>,
     /// The still-alive SSD title-bar buffer and the bar's height, its band
@@ -646,6 +654,8 @@ fn flatten(
                 chrome.border_width,
                 chrome.corner_radius[2],
                 scale,
+                chrome.shadow_color,
+                chrome.shadow_offset,
             )
         });
         let border_element = chrome.border_shader.and_then(|shader| {
@@ -654,6 +664,7 @@ fn flatten(
                 body,
                 chrome.corner_radius[2],
                 chrome.border_width,
+                chrome.border_type,
                 chrome.border_color,
                 chrome.focused,
                 scale,

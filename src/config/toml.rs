@@ -323,6 +323,9 @@ pub(super) struct DecorationFileConfig {
     pub border_width: Option<i32>,
     pub border_color: Option<String>,
     pub border_color_focused: Option<String>,
+    pub border_type: Option<String>,
+    pub shadow_color: Option<String>,
+    pub shadow_offset: Option<[i32; 2]>,
     pub opacity: Option<f64>,
     pub opacity_focused: Option<f64>,
     pub blur: Option<bool>,
@@ -421,6 +424,7 @@ pub(super) struct WindowRuleFile {
     pub border_width: Option<i32>,
     pub border_color: Option<String>,
     pub border_color_focused: Option<String>,
+    pub border_type: Option<String>,
     pub corner_radius: Option<i32>,
     pub shadow: Option<bool>,
     /// Output name (e.g. `"DP-1"`) this window should fullscreen onto, overriding

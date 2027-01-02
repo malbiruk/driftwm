@@ -325,6 +325,9 @@
                                  # the window covers the whole screen beside the panels
 # shadow = true                  # windows have a shadow, except while one covers the whole
                                  # screen beside the panels
+# shadow_color = "#00000066"     # the shadow color, "#rrggbb" or "#rrggbbaa"
+# shadow_offset = [0, 0]         # pixels right and down from the window; each axis is clamped
+                                 # to -4096..4096
 
 # title_bar_height = 25          # height of driftwm's own title bar, in pixels
 # font = "Adwaita Sans"          # font of its title, any that is installed. The default is in the
@@ -351,6 +354,8 @@
 
 # border_width = 0               # width of the border, in pixels. 0 is no border, and the
                                  # mode "none" has none either
+# border_type = "window"         # "window" draws the border around the full frame;
+                                 # "corners" draws it only around the window corners
 # border_color = "#333333"       # border of windows without the focus
 # border_color_focused = "#333333"  # border of the focused window. A color of its own shows
                                     # where the focus is
@@ -922,6 +927,7 @@
 # #   blur                  — `true` blurs what is behind the window. It costs GPU time, less when zoomed out.
 # #                           `false` doesn't undo `blur` of `[decorations]`
 # #   border_width          — in pixels. 0 is no border. Not with the decoration "none"
+# #   border_type           — "window" around the full frame, or "corners" around the rounded corners
 # #   border_color          — "#rrggbb" or "#rrggbbaa", without the focus
 # #   border_color_focused  — "#rrggbb" or "#rrggbbaa", with the focus
 # #   corner_radius         — in pixels. Not with the decoration "none"

@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)
+BIN=$ROOT/target/infinite-wm/infinite-wm
+BUILD_DIR=$ROOT/target/infinite-wm
+CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
+case $CONFIG_HOME in
+    /*) ;;
+    *) CONFIG_HOME=$HOME/.config ;;
+esac
+CONFIG_DIR=$CONFIG_HOME/infinitewm
+CONFIG=$CONFIG_DIR/config.toml
+CONFIG_TEMPLATE=$ROOT/dev/configs/infinite-wm-preview.toml
+
+die() {
+    echo "infinite-wm: $*" >&2
+    exit 1
+}
+
+usage() {
+    cat <<'EOF'
+usage: dev/scripts/infinite-wm <build|nested-command|uninstall> [args...]
+  build                 build a separate binary under target/infinite-wm/
+  up | down              start or stop the isolated nested preview
+  client <app_id>        open a test terminal inside the preview
+  shot <path>            save a screenshot from the preview
+  uninstall              stop the preview and remove its binary and config
+  ...                    other dev/scripts/nested commands
+EOF
+}
+
+ensure_config() {
+    [[ ! -L $CONFIG_DIR ]] || die "refusing to write through config directory symlink: $CONFIG_DIR"
+    [[ ! -L $CONFIG ]] || die "refusing to use config-file symlink: $CONFIG"
+    mkdir -p -m 700 "$CONFIG_DIR"
+    if [[ ! -e $CONFIG ]]; then
+        install -m 600 "$CONFIG_TEMPLATE" "$CONFIG"
+        echo "Created isolated config: $CONFIG"
+    fi
+    [[ -f $CONFIG ]] || die "the config is not a regular file: $CONFIG"
+}
+
+command_name=${1-}
+if [[ $command_name == build ]]; then
+    (($# == 1)) || die "build takes no arguments"
+    command -v cargo >/dev/null || die "cargo is required to build Infinite WM"
+    [[ ! -L $BUILD_DIR && ! -L $BIN ]] ||
+        die "refusing to build through a symlink: $BUILD_DIR"
+    cargo build --manifest-path "$ROOT/Cargo.toml" --bin driftwm
+    mkdir -p "$BUILD_DIR"
+    install -m755 "$ROOT/target/debug/driftwm" "$BIN"
+    echo "Built isolated executable: $BIN"
+    exit 0
+fi
+
+if [[ $command_name == uninstall ]]; then
+    (($# == 1)) || die "uninstall takes no arguments"
+    [[ -t 0 ]] || die "uninstall needs a terminal so you can confirm removal"
+    printf 'Stop the nested preview and remove this binary and config file?\n  %s\n  %s\n[y/N] ' \
+        "$BIN" "$CONFIG" >&2
+    read -r answer
+    case $answer in
+        y | Y | yes | YES) ;;
+        *) echo "Cancelled."; exit 0 ;;
+    esac
+    export NESTED_BIN=$BIN
+    "$ROOT/dev/scripts/nested" down
+    [[ ! -L $BUILD_DIR && ! -L $BIN ]] ||
+        die "refusing to remove files through a symlink: $BUILD_DIR"
+    rm -f -- "$BIN"
+    rmdir "$BUILD_DIR" 2>/dev/null ||
+        [[ ! -d $BUILD_DIR ]] ||
+        echo "Kept non-empty build directory: $BUILD_DIR"
+    if [[ -L $CONFIG_DIR ]]; then
+        echo "Kept config directory symlink: $CONFIG_DIR"
+    else
+        rm -f -- "$CONFIG"
+        rmdir "$CONFIG_DIR" 2>/dev/null ||
+            echo "Kept non-empty config directory: $CONFIG_DIR"
+    fi
+    echo "Removed Infinite WM preview files. Delete the source checkout separately if desired."
+    exit 0
+fi
+
+if [[ -z $command_name || $command_name == -h || $command_name == --help ]]; then
+    usage
+    exit 0
+fi
+
+[[ -x $BIN ]] || die "no Infinite WM build at $BIN; run 'dev/scripts/infinite-wm build' first"
+if [[ $command_name == up ]]; then
+    ensure_config
+fi
+export NESTED_BIN=$BIN
+export NESTED_CONFIG=$CONFIG
+exec "$ROOT/dev/scripts/nested" "$@"

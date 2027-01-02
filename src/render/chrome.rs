@@ -8,7 +8,7 @@
 //! usable area — in one pure function is what stops them drifting.
 
 use driftwm::canvas::Coverage;
-use driftwm::config::{AppliedWindowRule, DecorationConfig, DecorationMode};
+use driftwm::config::{AppliedWindowRule, BorderType, DecorationConfig, DecorationMode};
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
@@ -35,6 +35,7 @@ pub(super) struct DrawnChrome {
     pub border_width: i32,
     pub corner_radius: i32,
     pub shadow: bool,
+    pub shadow_offset: [i32; 2],
 }
 
 impl DrawnChrome {
@@ -43,6 +44,7 @@ impl DrawnChrome {
         border_width: 0,
         corner_radius: 0,
         shadow: false,
+        shadow_offset: [0, 0],
     };
 
     /// A fullscreen window sheds all of it. One flush with the usable area keeps
@@ -86,6 +88,7 @@ impl DrawnChrome {
             border_width: driftwm::config::effective_border_width(applied, mode, config),
             corner_radius: driftwm::config::effective_corner_radius(applied, mode, config),
             shadow: driftwm::config::effective_shadow_enabled(applied, mode, config),
+            shadow_offset: config.shadow_offset,
         }
     }
 
@@ -102,11 +105,35 @@ impl DrawnChrome {
         } else {
             0
         };
-        let (bar, pad) = (f64::from(bar), f64::from(self.border_width + shadow_pad));
-        rect.loc.x -= pad;
-        rect.loc.y -= bar + pad;
-        rect.size.w += 2.0 * pad;
-        rect.size.h += bar + 2.0 * pad;
+        let base_pad = self.border_width + shadow_pad;
+        let left_pad = base_pad
+            + if self.shadow {
+                self.shadow_offset[0].saturating_neg().max(0)
+            } else {
+                0
+            };
+        let right_pad = base_pad
+            + if self.shadow {
+                self.shadow_offset[0].max(0)
+            } else {
+                0
+            };
+        let top_pad = base_pad
+            + if self.shadow {
+                self.shadow_offset[1].saturating_neg().max(0)
+            } else {
+                0
+            };
+        let bottom_pad = base_pad
+            + if self.shadow {
+                self.shadow_offset[1].max(0)
+            } else {
+                0
+            };
+        rect.loc.x -= f64::from(left_pad);
+        rect.loc.y -= f64::from(bar + top_pad);
+        rect.size.w += f64::from(left_pad + right_pad);
+        rect.size.h += f64::from(bar + top_pad + bottom_pad);
         rect
     }
 
@@ -122,12 +149,21 @@ impl DrawnChrome {
         }
     }
 
-    fn border_and_shadow(self, border_color: [u8; 4], focused: bool) -> BorderAndShadow {
+    fn border_and_shadow(
+        self,
+        border_color: [u8; 4],
+        border_type: BorderType,
+        shadow_color: [u8; 4],
+        focused: bool,
+    ) -> BorderAndShadow {
         BorderAndShadow {
             border_width: self.border_width,
             corner_radius: self.corner_radius,
+            border_type,
             shadow: self.shadow,
             border_color,
+            shadow_color,
+            shadow_offset: self.shadow_offset,
             focused,
         }
     }
@@ -138,8 +174,11 @@ impl DrawnChrome {
 pub(crate) struct BorderAndShadow {
     pub border_width: i32,
     pub corner_radius: i32,
+    pub border_type: BorderType,
     pub shadow: bool,
     pub border_color: [u8; 4],
+    pub shadow_color: [u8; 4],
+    pub shadow_offset: [i32; 2],
     pub focused: bool,
 }
 
@@ -206,6 +245,7 @@ pub(super) fn push_border_and_shadow<R: DriftRenderer>(
             inner,
             chrome.corner_radius as f32,
             chrome.border_width,
+            chrome.border_type,
             chrome.border_color,
             chrome.focused,
             alpha,
@@ -228,6 +268,8 @@ pub(super) fn push_border_and_shadow<R: DriftRenderer>(
         inner,
         chrome.border_width,
         chrome.corner_radius as f32,
+        chrome.shadow_color,
+        chrome.shadow_offset,
         alpha,
         scale,
         zoom,
@@ -371,6 +413,8 @@ pub(crate) struct WindowChrome {
     fullscreen: bool,
     border_color: [u8; 4],
     border_color_focused: [u8; 4],
+    border_type: BorderType,
+    shadow_color: [u8; 4],
 }
 
 impl WindowChrome {
@@ -397,6 +441,8 @@ impl WindowChrome {
                 applied.as_ref(),
                 config,
             ),
+            border_type: driftwm::config::effective_border_type(applied.as_ref(), config),
+            shadow_color: config.shadow_color,
             applied,
             key,
             bar_height: config.title_bar_height,
@@ -509,7 +555,8 @@ impl WindowChrome {
         } else {
             self.border_color
         };
-        self.drawn.border_and_shadow(border_color, focused)
+        self.drawn
+            .border_and_shadow(border_color, self.border_type, self.shadow_color, focused)
     }
 }
 
@@ -528,6 +575,7 @@ mod tests {
             border_width: 5,
             corner_radius: 8,
             shadow: true,
+            shadow_offset: [0, 0],
         }
     }
 
@@ -586,6 +634,7 @@ mod tests {
                 border_width: 7,
                 corner_radius: 0,
                 shadow: false,
+                shadow_offset: [0, 0],
             }
         );
         assert_eq!(
@@ -595,6 +644,7 @@ mod tests {
                 border_width: 2,
                 corner_radius: 6,
                 shadow: true,
+                shadow_offset: [0, 0],
             }
         );
     }
@@ -643,6 +693,24 @@ mod tests {
     }
 
     #[test]
+    fn shadow_offset_extends_reach_only_in_the_direction_it_is_cast() {
+        let rect = Rectangle::<i32, Logical>::new((100, 200).into(), (300, 150).into()).to_f64();
+        let shadow = DecorationConfig::SHADOW_RADIUS.ceil() as i32;
+        let drawn = DrawnChrome {
+            shadow_offset: [7, -3],
+            ..configured()
+        };
+        assert_eq!(
+            drawn.reach_around(rect, 25),
+            Rectangle::<i32, Logical>::new(
+                (100 - 5 - shadow, 200 - 25 - 5 - shadow - 3).into(),
+                (300 + 2 * (5 + shadow) + 7, 150 + 25 + 2 * (5 + shadow) + 3).into()
+            )
+            .to_f64()
+        );
+    }
+
+    #[test]
     fn a_bar_clips_only_the_bottom_corners_and_only_under_drawn_chrome() {
         assert_eq!(
             configured().content_clip(false, false),
@@ -688,6 +756,7 @@ mod tests {
                 border_width: 2,
                 corner_radius: 6,
                 shadow: true,
+                shadow_offset: [0, 0],
             }
         );
         assert_eq!(chrome.bar(), 25);

@@ -25,6 +25,7 @@ pub fn init_winit(
     data: &mut DriftWm,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (backend, mut winit_evt) = winit::init::<GlesRenderer>()?;
+    backend.window().set_title("Infinite WM (preview)");
     // The cursor is drawn into the nested frame; the host's would be a second one.
     backend.window().set_cursor_visible(false);
     let size = backend.window_size();
@@ -36,7 +37,7 @@ pub fn init_winit(
         PhysicalProperties {
             size: (0, 0).into(), // unknown physical size
             subpixel: Subpixel::Unknown,
-            make: "driftwm".to_string(),
+            make: "Infinite WM".to_string(),
             model: "winit".to_string(),
             serial_number: "0".to_string(),
         },

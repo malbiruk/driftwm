@@ -74,7 +74,8 @@ Every rule that matches counts, not only the first. They are read from top to bo
 
 - A later rule wins for `decoration`, `opacity`, `position`, `size`, `fullscreen`,
   `focus_on_open`, `output`, `border_width`, `border_color`, `border_color_focused`,
-  `corner_radius`, `shadow`, `layer_order`, `suspend_on_close` and `restore_windows`.
+  `border_type`, `corner_radius`, `shadow`, `layer_order`, `suspend_on_close` and
+  `restore_windows`.
 - `pinned_to_screen`, `widget`, `blur` and `preserve_aspect_ratio` stay on when one rule has
   turned them on. `false` in another rule doesn't turn them off. For `widget`, `"movable"`
   wins over `true`.
@@ -138,7 +139,7 @@ These fields count for them, and the others do nothing:
 | --- | --- |
 | `opacity` | 1.0 without a rule. `[decorations]` doesn't count |
 | `blur` | only above the windows, on the layers Top and Overlay |
-| `border_width`, `corner_radius`, `shadow` | none without a rule. `[decorations]` doesn't count |
+| `border_width`, `border_type`, `corner_radius`, `shadow` | none without a rule. `[decorations]` doesn't count |
 | `border_color` | without a rule the one of `[decorations]`. `border_color_focused` doesn't count |
 | `layer_order` | the order on the same layer |
 | `position` | puts it on the canvas, where it moves and zooms like a window. Read once, when it opens |

@@ -15,6 +15,7 @@ uniform float u_border_width;
 uniform float u_outer_radius;
 uniform float u_aa_scale;   // output pixels per shader-logical unit
 uniform vec4 u_color;
+uniform float u_border_type; // 0: whole window, 1: corners only
 
 float sd_rounded_box(vec2 p, vec2 half_size, float r) {
     vec2 q = abs(p) - half_size + vec2(r);
@@ -37,6 +38,15 @@ void main() {
     float a_outer = clamp(0.5 - sd_outer * u_aa_scale, 0.0, 1.0);
     float a_inner = clamp(0.5 + sd_inner * u_aa_scale, 0.0, 1.0);
     float coverage = a_outer * a_inner;
+
+    if (u_border_type > 0.5) {
+        float corner_zone = max(u_outer_radius, u_inner_radius);
+        vec2 corner_distance = inner_half - abs(p);
+        float corner_mask =
+            step(corner_distance.x, corner_zone) *
+            step(corner_distance.y, corner_zone);
+        coverage *= max(corner_mask, 0.0);
+    }
 
     gl_FragColor = u_color * coverage * alpha;
 }

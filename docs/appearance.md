@@ -90,7 +90,7 @@ Default: `"center"`
 
 ## Corners and shadow
 
-<!-- settings: decorations.corner_radius, decorations.shadow -->
+<!-- settings: decorations.corner_radius, decorations.shadow, decorations.shadow_color, decorations.shadow_offset -->
 
 In `[decorations]`:
 
@@ -106,11 +106,23 @@ Default: `true`
 
 Windows have a shadow, except while one covers the whole screen beside the panels.
 
+### `shadow_color`
+
+Default: `"#00000066"`
+
+The shadow color, "#rrggbb" or "#rrggbbaa".
+
+### `shadow_offset`
+
+Default: `[0, 0]`
+
+Pixels right and down from the window; each axis is clamped to -4096..4096.
+
 <!-- /settings -->
 
 ## Borders
 
-<!-- settings: decorations.border_width, decorations.border_color, decorations.border_color_focused -->
+<!-- settings: decorations.border_width, decorations.border_type, decorations.border_color, decorations.border_color_focused -->
 
 In `[decorations]`:
 
@@ -119,6 +131,12 @@ In `[decorations]`:
 Default: `0`
 
 Width of the border, in pixels. 0 is no border, and the mode "none" has none either.
+
+### `border_type`
+
+Default: `"window"`
+
+"window" draws the border around the full frame; "corners" draws it only around the window corners.
 
 ### `border_color`
 

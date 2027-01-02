@@ -1,0 +1,9 @@
+autostart = []
+
+[decorations]
+default_mode = "minimal"
+border_width = 4
+border_type = "corners"
+border_color = "#b37effb0"
+border_color_focused = "#50fa7b"
+corner_radius = 18

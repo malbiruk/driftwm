@@ -90,6 +90,7 @@ fn rows() -> Vec<Row> {
         row!(border_width, "1", "2"),
         row!(border_color, "\"#112233\"", "\"#445566\""),
         row!(border_color_focused, "\"#112233\"", "\"#445566\""),
+        row!(border_type, "\"window\"", "\"corners\""),
         row!(corner_radius, "4", "8"),
         row!(shadow, "true", "false"),
         row!(suspend_on_close, "true", "false"),

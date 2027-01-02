@@ -9,6 +9,8 @@ use smithay::backend::renderer::{
 };
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
+use driftwm::config::BorderType;
+
 use super::bridge::GlesBridge;
 use super::elements::{OutputRenderElements, corner_round_rect, painted_rect};
 use super::renderer::DriftRenderer;
@@ -84,12 +86,9 @@ pub fn compile_shadow_shader(renderer: &mut GlesRenderer) -> Option<GlesPixelPro
     }
 }
 
-/// Key that fully determines the precise shadow uniforms.
-/// `[body_x0, body_y0, body_x1, body_y1, shadow_x, shadow_y, shadow_w, shadow_h]`
-/// in post-zoom physical pixels. Comparing consecutive keys tells us whether the
-/// shadow element needs its uniforms refreshed (avoiding spurious commit bumps
-/// during fully static frames).
-pub type ShadowPhysKey = [i32; 8];
+/// Key that fully determines the precise shadow uniforms: the body and element
+/// edges in post-zoom physical pixels, followed by RGBA color bytes.
+pub type ShadowPhysKey = [i32; 12];
 
 /// Outer radius of the border stroke (and the shadow that grades from it):
 /// a rounded rect grows by the stroke width, a square rect stays square.
@@ -107,7 +106,7 @@ fn outer_corner_radius(inner: f32, border_width: f32) -> f32 {
 ///   and the content, for CSD the content rect.
 /// * `border_width_logical` — the ring's width; the shadow grades from its
 ///   outer edge.
-/// * `shadow_area` — logical rect of the shadow PixelShaderElement (body ± padding).
+/// * `shadow_area` — logical rect of the shadow PixelShaderElement.
 /// * `output_scale` — the output's fractional scale.
 /// * `zoom` — current viewport zoom.
 /// * `shadow_radius` — Gaussian blur extent passed through unchanged.
@@ -120,6 +119,7 @@ fn outer_corner_radius(inner: f32, border_width: f32) -> f32 {
 /// comes from `upscale(zoom).to_i32_round()` (same chain as
 /// `RescaleRenderElement`). Both resolve the output-scale step before the zoom
 /// one, so this stays correct at fractional HiDPI — not just fractional zoom.
+#[allow(clippy::too_many_arguments)]
 fn shadow_uniforms_precise(
     inner_logical: Rectangle<f64, Logical>,
     border_width_logical: i32,
@@ -128,12 +128,16 @@ fn shadow_uniforms_precise(
     zoom: f64,
     shadow_radius: f32,
     inner_radius_phys: f32,
+    shadow_color: [u8; 4],
+    shadow_offset: [i32; 2],
 ) -> (Vec<Uniform<'static>>, ShadowPhysKey) {
-    use driftwm::config::DecorationConfig;
-    let sc = DecorationConfig::SHADOW_COLOR;
     let zoom_scale = Scale::from(zoom);
 
-    let body_post = ring_outer_rect(inner_logical, border_width_logical, output_scale, zoom);
+    let mut body_post = ring_outer_rect(inner_logical, border_width_logical, output_scale, zoom);
+    body_post.loc += Point::from((
+        (f64::from(shadow_offset[0]) * output_scale.x * zoom).round() as i32,
+        (f64::from(shadow_offset[1]) * output_scale.y * zoom).round() as i32,
+    ));
     let corner_radius_phys = ring_outer_radius(
         inner_radius_phys,
         border_width_logical,
@@ -173,10 +177,10 @@ fn shadow_uniforms_precise(
         Uniform::new(
             "u_color",
             (
-                sc[0] as f32 / 255.0,
-                sc[1] as f32 / 255.0,
-                sc[2] as f32 / 255.0,
-                sc[3] as f32 / 255.0,
+                shadow_color[0] as f32 / 255.0,
+                shadow_color[1] as f32 / 255.0,
+                shadow_color[2] as f32 / 255.0,
+                shadow_color[3] as f32 / 255.0,
             ),
         ),
         Uniform::new("u_corner_radius", corner_logical as f32),
@@ -191,17 +195,22 @@ fn shadow_uniforms_precise(
         shadow_post.loc.y,
         shadow_post.size.w,
         shadow_post.size.h,
+        shadow_color[0] as i32,
+        shadow_color[1] as i32,
+        shadow_color[2] as i32,
+        shadow_color[3] as i32,
     ];
 
     (uniforms, key)
 }
 
 /// The rect a shadow rasterizes into: the casting body, `inner_logical` grown
-/// by the ring, inflated by the blur radius on every side. Shared by the live
-/// push and the close-fade bake so the two can't drift.
+/// by the ring, then extended by blur radius and directional offset. Shared by
+/// the live push and the close-fade bake so the two can't drift.
 fn shadow_area_for(
     inner_logical: Rectangle<f64, Logical>,
     border_width_logical: i32,
+    shadow_offset: [i32; 2],
 ) -> Rectangle<i32, Logical> {
     let bw = border_width_logical as f64;
     let body_logical: Rectangle<f64, Logical> = Rectangle::new(
@@ -212,14 +221,18 @@ fn shadow_area_for(
         )
             .into(),
     );
-    let pad = driftwm::config::DecorationConfig::SHADOW_RADIUS.ceil() as i32;
+    let shadow_pad = driftwm::config::DecorationConfig::SHADOW_RADIUS.ceil() as i32;
+    let left_pad = shadow_pad + shadow_offset[0].saturating_neg().max(0);
+    let right_pad = shadow_pad + shadow_offset[0].max(0);
+    let top_pad = shadow_pad + shadow_offset[1].saturating_neg().max(0);
+    let bottom_pad = shadow_pad + shadow_offset[1].max(0);
     let body_x = body_logical.loc.x.round() as i32;
     let body_y = body_logical.loc.y.round() as i32;
     let body_w = body_logical.size.w.round() as i32;
     let body_h = body_logical.size.h.round() as i32;
     Rectangle::new(
-        Point::<i32, Logical>::from((body_x - pad, body_y - pad)),
-        Size::<i32, Logical>::from((body_w + 2 * pad, body_h + 2 * pad)),
+        Point::<i32, Logical>::from((body_x - left_pad, body_y - top_pad)),
+        Size::<i32, Logical>::from((body_w + left_pad + right_pad, body_h + top_pad + bottom_pad)),
     )
 }
 
@@ -264,9 +277,11 @@ pub(super) fn bake_shadow_element(
     border_width_logical: i32,
     inner_radius_logical: f32,
     output_scale: Scale<f64>,
+    shadow_color: [u8; 4],
+    shadow_offset: [i32; 2],
 ) -> (PixelShaderElement, Rectangle<i32, Logical>) {
     let shadow_radius = driftwm::config::DecorationConfig::SHADOW_RADIUS;
-    let shadow_area = shadow_area_for(inner_logical, border_width_logical);
+    let shadow_area = shadow_area_for(inner_logical, border_width_logical, shadow_offset);
     let (uniforms, _key) = shadow_uniforms_precise(
         inner_logical,
         border_width_logical,
@@ -275,6 +290,8 @@ pub(super) fn bake_shadow_element(
         1.0,
         shadow_radius,
         inner_radius_logical * output_scale.x as f32,
+        shadow_color,
+        shadow_offset,
     );
     (
         PixelShaderElement::new(
@@ -291,11 +308,13 @@ pub(super) fn bake_shadow_element(
 
 /// A fresh, uncached border element in bake-local logical coords (see
 /// [`bake_shadow_element`] for why zoom and alpha are pinned at 1).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn bake_border_element(
     shader: &GlesPixelProgram,
     inner_logical: Rectangle<f64, Logical>,
     inner_radius_logical: f32,
     border_width_logical: i32,
+    border_type: BorderType,
     color: [u8; 4],
     focused: bool,
     output_scale: Scale<f64>,
@@ -312,6 +331,7 @@ pub(super) fn bake_border_element(
         1.0,
         inner_radius_logical * output_scale.x as f32,
         border_w_phys,
+        border_type,
         color,
         focused,
     );
@@ -333,8 +353,8 @@ pub(super) fn bake_border_element(
 ///
 /// `inner_logical` is the frame the ring wraps — the title-bar+content strip
 /// for SSD windows, or the content rect for CSD — and the shadow is cast by it
-/// grown by the ring's `border_width_logical`. The shadow rect is derived by
-/// inflating that by `SHADOW_RADIUS.ceil()` on every side.
+/// grown by the ring's `border_width_logical`. The shadow rect includes the
+/// configured blur radius and the shadow's directional offset.
 ///
 /// Cache invalidation:
 /// * post-zoom phys key change → uniforms refreshed (geometry / scale / zoom moved)
@@ -351,6 +371,8 @@ pub(super) fn push_shadow_element<R: DriftRenderer>(
     inner_logical: Rectangle<f64, Logical>,
     border_width_logical: i32,
     inner_radius_logical: f32,
+    shadow_color: [u8; 4],
+    shadow_offset: [i32; 2],
     opacity: f64,
     output_scale: Scale<f64>,
     zoom: f64,
@@ -358,7 +380,7 @@ pub(super) fn push_shadow_element<R: DriftRenderer>(
 ) {
     use driftwm::config::DecorationConfig;
     let shadow_radius = DecorationConfig::SHADOW_RADIUS;
-    let shadow_area = shadow_area_for(inner_logical, border_width_logical);
+    let shadow_area = shadow_area_for(inner_logical, border_width_logical, shadow_offset);
 
     let inner_r_phys = inner_radius_logical * output_scale.x as f32 * zoom as f32;
     let (fresh_uniforms, fresh_key) = shadow_uniforms_precise(
@@ -369,6 +391,8 @@ pub(super) fn push_shadow_element<R: DriftRenderer>(
         zoom,
         shadow_radius,
         inner_r_phys,
+        shadow_color,
+        shadow_offset,
     );
 
     // Alpha is baked into the element at construction; rebuild on opacity change.
@@ -442,6 +466,10 @@ pub(super) const BORDER_UNIFORMS: &[UniformName<'static>] = &[
         name: Cow::Borrowed("u_color"),
         type_: UniformType::_4f,
     },
+    UniformName {
+        name: Cow::Borrowed("u_border_type"),
+        type_: UniformType::_1f,
+    },
 ];
 
 pub fn compile_border_shader(renderer: &mut GlesRenderer) -> Option<GlesPixelProgram> {
@@ -456,13 +484,13 @@ pub fn compile_border_shader(renderer: &mut GlesRenderer) -> Option<GlesPixelPro
 
 /// Key that fully determines border element identity & geometry, in post-zoom
 /// physical pixels: `[inner_x0, inner_y0, inner_x1, inner_y1, element_x, element_y,
-/// element_w, element_h, border_width, focused_flag, inner_radius_bits]`.
+/// element_w, element_h, border_width, focused_flag, inner_radius_bits, border_type]`.
 ///
 /// The radius goes in as the bits of its exact physical value rather than
 /// rounded: a frame landing flush with the usable area squares its corners
 /// without moving the ring by a pixel, and a sub-pixel change still shifts the
 /// anti-aliased arc.
-pub type BorderPhysKey = [i32; 11];
+pub type BorderPhysKey = [i32; 12];
 
 /// The border's inner rect as drawn, post-zoom physical: where the ring's inner
 /// edges land for an `inner_logical` frame.
@@ -517,6 +545,7 @@ fn border_uniforms_precise(
     zoom: f64,
     inner_radius_phys: f32,
     border_width_phys: f32,
+    border_type: BorderType,
     color: [u8; 4],
     focused: bool,
 ) -> (Vec<Uniform<'static>>, BorderPhysKey) {
@@ -569,6 +598,13 @@ fn border_uniforms_precise(
                 color[3] as f32 / 255.0,
             ),
         ),
+        Uniform::new(
+            "u_border_type",
+            match border_type {
+                BorderType::Window => 0.0,
+                BorderType::Corners => 1.0,
+            },
+        ),
     ];
 
     let key: BorderPhysKey = [
@@ -583,6 +619,10 @@ fn border_uniforms_precise(
         border_width_phys.round() as i32,
         focused as i32,
         inner_radius_phys.to_bits() as i32,
+        match border_type {
+            BorderType::Window => 0,
+            BorderType::Corners => 1,
+        },
     ];
 
     (uniforms, key)
@@ -604,6 +644,7 @@ pub(super) fn push_border_element<R: DriftRenderer>(
     inner_logical: Rectangle<f64, Logical>,
     inner_radius_logical: f32,
     border_width_logical: i32,
+    border_type: BorderType,
     color: [u8; 4],
     focused: bool,
     opacity: f64,
@@ -633,6 +674,7 @@ pub(super) fn push_border_element<R: DriftRenderer>(
         zoom,
         inner_r_phys,
         border_w_phys,
+        border_type,
         color,
         focused,
     );
@@ -916,6 +958,36 @@ mod tests {
         assert_eq!(outer_corner_radius(-1.0, 2.0), 0.0);
     }
 
+    #[test]
+    fn shadow_offset_expands_the_element_toward_its_cast_side() {
+        let inner = Rectangle::new(Point::from((100.0, 200.0)), Size::from((300.0, 150.0)));
+        assert_eq!(
+            shadow_area_for(inner, 0, [7, -3]),
+            Rectangle::new(Point::from((86, 183)), Size::from((335, 181)))
+        );
+    }
+
+    #[test]
+    fn shadow_color_is_passed_as_rgba_shader_uniforms() {
+        let inner = Rectangle::new(Point::from((0.0, 0.0)), Size::from((300.0, 150.0)));
+        let area = shadow_area_for(inner, 0, [0, 0]);
+        let (uniforms, _) = shadow_uniforms_precise(
+            inner,
+            0,
+            area,
+            Scale::from(1.0),
+            1.0,
+            14.0,
+            10.0,
+            [0x12, 0x34, 0x56, 0x78],
+            [0, 0],
+        );
+        let color = uniform(&uniforms, "u_color");
+        for (actual, channel) in color.into_iter().zip([0x12, 0x34, 0x56, 0x78]) {
+            assert!((actual - f64::from(channel) / 255.0).abs() < 1e-6);
+        }
+    }
+
     /// f32 uniforms stray a few ten-thousandths of a px, far under the px a
     /// mis-rounded edge is off by.
     const EDGE_SLACK: f64 = 0.01;
@@ -994,9 +1066,18 @@ mod tests {
                 Size::from((f64::from(size.0), f64::from(size.1))),
             );
             let inner_radius = (f64::from(corner_radius) * scale.x * zoom) as f32;
-            let area = shadow_area_for(inner, border_width);
-            let (shadow, _) =
-                shadow_uniforms_precise(inner, border_width, area, scale, zoom, 14.0, inner_radius);
+            let area = shadow_area_for(inner, border_width, [0, 0]);
+            let (shadow, _) = shadow_uniforms_precise(
+                inner,
+                border_width,
+                area,
+                scale,
+                zoom,
+                14.0,
+                inner_radius,
+                [0, 0, 0, 0x66],
+                [0, 0],
+            );
             let hole = on_screen(uniform(&shadow, "u_window_rect"), area, scale, zoom);
             // Radii compare in the x axis's px: both shaders lay a radius out
             // in shader-logical units, which the x axis maps by these.
@@ -1007,7 +1088,15 @@ mod tests {
             let (ring, ring_radius) = if border_width > 0 {
                 let (area, stroke) = border_area_for(inner, border_width, scale.x * zoom);
                 let (border, _) = border_uniforms_precise(
-                    inner, area, scale, zoom, inner_radius, stroke, [0; 4], false,
+                    inner,
+                    area,
+                    scale,
+                    zoom,
+                    inner_radius,
+                    stroke,
+                    BorderType::Window,
+                    [0; 4],
+                    false,
                 );
                 let edges = on_screen(uniform(&border, "u_inner_rect"), area, scale, zoom);
                 // The stroke's px, the same on every side; the shader lays it

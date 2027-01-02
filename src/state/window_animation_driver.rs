@@ -1339,7 +1339,16 @@ impl DriftWm {
                 corner_clip: corner_clip.as_ref(),
                 border_shader: border_shader.as_ref(),
                 border_width: drawn.border_width,
+                border_type: {
+                    let applied = driftwm::config::applied_rule(surface);
+                    driftwm::config::effective_border_type(
+                        applied.as_ref(),
+                        &self.config.decorations,
+                    )
+                },
                 border_color: drawn.border_color,
+                shadow_color: drawn.shadow_color,
+                shadow_offset: drawn.shadow_offset,
                 focused,
                 shadow_shader: drawn.shadow.then_some(shadow_shader.as_ref()).flatten(),
                 bar,
